@@ -50,14 +50,25 @@ try {
   assert.equal(await page.locator(".sidebar").count(), 1);
 
   // Exercise local file import and image export using a tiny known PNG fixture.
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p6sAAAAASUVORK5CYII=", "base64");
+  const pngDataUrl = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 16; canvas.height = 16;
+    const ctx = canvas.getContext("2d");
+    const gradient = ctx.createLinearGradient(0, 0, 16, 16);
+    gradient.addColorStop(0, "#e60023"); gradient.addColorStop(1, "#f8dfe3");
+    ctx.fillStyle = gradient; ctx.fillRect(0, 0, 16, 16);
+    return canvas.toDataURL("image/png");
+  });
+  const png = Buffer.from(pngDataUrl.split(",")[1], "base64");
   await page.locator("#web-files").setInputFiles({ name: "xvsmdr-smoke.png", mimeType: "image/png", buffer: png });
   await page.locator(".media-card").waitFor({ state: "visible", timeout: 15000 });
   await page.locator('[data-view="image"]').click();
   await page.locator("#image-editor-form").waitFor({ state: "visible" });
   await page.locator('input[name="width"]').fill("128");
   await page.locator('[data-action="resize-selected"]').click();
-  await page.waitForFunction(() => document.querySelector("#job-status")?.textContent.includes("Resizing images finished"), null, { timeout: 30000 });
+  await page.locator(".toast").filter({ hasText: "Resizing images finished" }).waitFor({ state: "visible", timeout: 30000 });
+  assert.match(await page.locator(".toast").textContent(), /1 succeeded, 0 failed/);
+  await page.locator(".media-card .status").filter({ hasText: "Image export ready" }).waitFor({ state: "visible" });
   await page.locator("#save-exports").waitFor({ state: "visible" });
   const [download] = await Promise.all([
     page.waitForEvent("download", { timeout: 20000 }),
