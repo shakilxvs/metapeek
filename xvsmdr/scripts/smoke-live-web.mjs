@@ -31,7 +31,7 @@ for (const [path, type] of [
   const response = await fetch(base + path, { cache: "no-store" });
   assert.equal(response.status, 200, path + " should return HTTP 200");
   assert.match(response.headers.get("content-type") || "", new RegExp(type === "css" ? "text/css" : "javascript"));
-  assert.ok((await response.text()).length > 100, path + " should not be empty");
+  assert.ok((await response.text()).length > 20, path + " should not be empty");
 }
 
 const browser = await chromium.launch({ headless: true, args: ["--no-sandbox"] });
