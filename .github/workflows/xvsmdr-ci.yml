@@ -1,0 +1,83 @@
+name: XVSMDR Build & Test
+
+on:
+  push:
+    branches: [xvsmdr-rebuild]
+    paths:
+      - "xvsmdr/**"
+      - ".github/workflows/xvsmdr-ci.yml"
+  pull_request:
+    paths:
+      - "xvsmdr/**"
+      - ".github/workflows/xvsmdr-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Web build and logic tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: xvsmdr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: xvsmdr/package.json
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+      - name: Run unit tests
+        run: npm test
+      - name: Build web application
+        run: npm run build
+
+  desktop:
+    name: Desktop bundle (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            runner: macos-latest
+            bundle: dmg
+            artifact: xvsmdr-macos-dmg
+            files: xvsmdr/src-tauri/target/release/bundle/dmg/*.dmg
+          - platform: Windows
+            runner: windows-latest
+            bundle: nsis
+            artifact: xvsmdr-windows-installer
+            files: xvsmdr/src-tauri/target/release/bundle/nsis/*.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        working-directory: xvsmdr
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: xvsmdr/src-tauri -> target
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+      - name: Generate XVSMDR desktop icons
+        run: npm run tauri -- icon ./public/xvsmdr.svg
+      - name: Build native installer
+        shell: bash
+        run: npm run tauri -- build --bundles ${{ matrix.bundle }}
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 30
