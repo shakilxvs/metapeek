@@ -78,4 +78,4 @@ No user media is uploaded by the desktop file-analysis engine. Website audit nec
 
 ## CI validation
 
-The XVSMDR CI workflow is enabled on the repository default branch and validates changes in this project folder for pull requests and the rebuild branch.
+The XVSMDR CI workflow runs web logic tests, a Vite production build, and platform-specific macOS / Windows desktop bundle jobs for changes in this project folder.
