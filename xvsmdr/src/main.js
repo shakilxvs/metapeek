@@ -162,7 +162,7 @@ function renderInspector() {
   document.querySelector("#inspector-title").textContent = state.view === "settings" ? "Preferences" : state.view === "website" ? "Audit report" : item ? item.name : "Inspector";
   document.querySelector("#inspector-subtitle").textContent = item ? formatBytes(item.size) + " · " + (item.kind || "file") : "Select a file to inspect details.";
   document.querySelectorAll("[data-inspector-tab]").forEach(button => button.classList.toggle("active", button.dataset.inspectorTab === state.inspectorTab));
-  if (state.view === "settings") { pane.querySelector(".inspector-content").innerHTML = settingsView(); return; }
+  if (state.view === "settings") { pane.querySelector(".inspector-content").innerHTML = '<div class="inspector-empty">Preferences are shown in the main workspace.</div>'; return; }
   if (state.view === "website") { pane.querySelector(".inspector-content").innerHTML = state.websiteReport ? websiteReportHtml(state.websiteReport) : '<div class="inspector-empty">Run a website audit to see its findings here.</div>'; return; }
   if (!item) { pane.querySelector(".inspector-content").innerHTML = '<div class="inspector-empty">' + icon("info", 24) + '<p>Select one or more files in the library to inspect, edit or clean them.</p></div>'; return; }
   const report = item.report;
@@ -289,38 +289,86 @@ async function saveExports() {
 async function editMetadata() {
   const targets = selectedFiles();
   if (!targets.length) { toast("Select at least one file first."); return; }
+  if (!native) { toast("Metadata editing is available in the desktop build."); return; }
+  if (targets.some(item => !item.report)) {
+    await inspectSelected();
+    if (targets.some(item => !item.report)) { toast("Some selected files could not be inspected. Review their errors first."); return; }
+  }
   const item = targets[0];
-  if (!item.report) { toast("Inspect the file first so you can review its existing metadata."); return; }
-  const existing = item.report.metadata || {};
+  const existing = item.report?.metadata || {};
   const current = tag => {
     const key = Object.keys(existing).find(name => name.toLowerCase().endsWith(tag.toLowerCase()));
     return key ? String(existing[key] ?? "") : "";
   };
   const fields = [
-    ["Title","Title",current("Title")],["ImageDescription","Description",current("ImageDescription")],
-    ["Artist","Creator / artist",current("Artist")],["Copyright","Copyright",current("Copyright")],
-    ["Make","Camera make",current("Make")],["Model","Camera model",current("Model")],
-    ["LensModel","Lens model",current("LensModel")],["DateTimeOriginal","Date taken",current("DateTimeOriginal")],
-    ["ISO","ISO",current("ISO")],["FNumber","Aperture",current("FNumber")],
-    ["ExposureTime","Shutter speed",current("ExposureTime")],["FocalLength","Focal length",current("FocalLength")]
+    ["Title","Title",current("Title")],
+    ["ImageDescription","Description",current("ImageDescription")],
+    ["Artist","Creator / artist",current("Artist")],
+    ["Copyright","Copyright",current("Copyright")],
+    ["Make","Camera make",current("Make")],
+    ["Model","Camera model",current("Model")],
+    ["LensModel","Lens model",current("LensModel")],
+    ["DateTimeOriginal","Date taken",current("DateTimeOriginal")],
+    ["ISO","ISO",current("ISO")],
+    ["FNumber","Aperture / f-number",current("FNumber")],
+    ["ExposureTime","Shutter speed",current("ExposureTime")],
+    ["FocalLength","Focal length",current("FocalLength")]
   ];
-  const values = {};
-  for (const [tag,label,value] of fields) {
-    const next = window.prompt("Set " + label + " (leave blank to skip):", value);
-    if (next === null) return;
-    if (next.trim()) values[tag] = next.trim();
-  }
-  if (!Object.keys(values).length) { toast("No changes entered."); return; }
-  await runSequential(targets, async target => {
-    const result = await invoke("write_metadata", {
-      path: target.path,
-      tags: values,
-      autoSave: Boolean(state.settings.autoSave),
-      exportDirectory: state.settings.exportDirectory || null
-    });
-    target.last_export = result.output_path;
-    target.status = result.auto_saved ? "Export saved" : "Metadata copy ready";
-  }, "Writing metadata");
+  const modal = document.createElement("div");
+  modal.className = "xvsmdr-modal-backdrop";
+  modal.innerHTML = `
+    <section class="xvsmdr-modal" role="dialog" aria-modal="true" aria-labelledby="metadata-dialog-title">
+      <header class="xvsmdr-modal-head">
+        <div><span class="eyebrow-small">METADATA STUDIO</span><h2 id="metadata-dialog-title">Edit file information</h2>
+        <p>Values are applied to ${targets.length} selected file(s). A new copy is created for each file.</p></div>
+        <button type="button" class="modal-x" data-modal-close aria-label="Close">×</button>
+      </header>
+      <form id="metadata-editor-form">
+        <div class="metadata-editor-grid">
+          ${fields.map(([tag,label,value]) => `
+            <label class="metadata-edit-field ${tag === "ImageDescription" ? "wide" : ""}">
+              <span>${label}</span>
+              ${tag === "ImageDescription"
+                ? `<textarea name="${tag}" rows="3" placeholder="Enter ${label.toLowerCase()}">${escapeHtml(value)}</textarea>`
+                : `<input name="${tag}" value="${escapeHtml(value)}" placeholder="Enter ${label.toLowerCase()}">`}
+            </label>`).join("")}
+        </div>
+        <div class="readonly-camera"><span><b>Shutter count</b><small>Read-only. Only displayed when the source file contains a manufacturer shutter-count tag.</small></span><strong>${escapeHtml(current("ShutterCount") || current("ImageCount") || "Not recorded")}</strong></div>
+        <p class="metadata-editor-note">Blank fields are left unchanged. Camera values you enter are not proof of original capture. Original files are never overwritten.</p>
+        <footer class="xvsmdr-modal-actions">
+          <button class="button subtle" type="button" data-modal-close>Cancel</button>
+          <button class="button primary" type="submit">Apply to ${targets.length} selected file(s)</button>
+        </footer>
+      </form>
+    </section>`;
+  document.body.append(modal);
+  const close = () => modal.remove();
+  modal.querySelectorAll("[data-modal-close]").forEach(button => button.addEventListener("click", close));
+  modal.addEventListener("click", event => { if (event.target === modal) close(); });
+  modal.querySelector("#metadata-editor-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const tags = {};
+    for (const [key,value] of form.entries()) {
+      if (String(value).trim()) tags[key] = String(value).trim();
+    }
+    if (!Object.keys(tags).length) { toast("Enter at least one metadata value."); return; }
+    const submit = event.currentTarget.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    submit.textContent = "Applying metadata…";
+    await runSequential(targets, async target => {
+      const result = await invoke("write_metadata", {
+        path: target.path,
+        tags,
+        autoSave: Boolean(state.settings.autoSave),
+        exportDirectory: state.settings.exportDirectory || null
+      });
+      target.last_export = result.output_path;
+      target.status = result.auto_saved ? "Export saved" : "Metadata copy ready";
+    }, "Writing metadata");
+    close();
+  });
+  modal.querySelector("input")?.focus();
 }
 async function auditWebsite() {
   const input = document.querySelector("#website-url");
