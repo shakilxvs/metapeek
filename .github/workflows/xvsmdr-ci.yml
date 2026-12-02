@@ -76,32 +76,24 @@ jobs:
         run: |
           $toolDir = Join-Path (Get-Location) "src-tauri/tools"
           New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
-          $archive = Join-Path $env:RUNNER_TEMP "exiftool-13.64_64.zip"
-          $expected = "72c29c44d1e860eebcaefa71692d979af9858fe9a6d7d791a5e7f1dac77804af"
-          $mirrors = @(
-            "https://sourceforge.net/projects/exiftool/files/exiftool-13.64_64.zip/download",
-            "https://fossies.org/windows/misc/exiftool-13.64_64.zip"
-          )
-          $verified = $false
-          foreach ($url in $mirrors) {
-            try {
-              Remove-Item $archive -ErrorAction SilentlyContinue
-              Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRedirection 15
-              $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()
-              Write-Host "ExifTool archive mirror: $url"
-              Write-Host "Downloaded bytes: $((Get-Item $archive).Length); SHA-256: $hash"
-              if ($hash -eq $expected) { $verified = $true; break }
-              Write-Warning "Mirror returned a file that did not match the official checksum."
-            } catch { Write-Warning "ExifTool mirror failed: $url ($($_.Exception.Message))" }
-          }
-          if (-not $verified) { throw "No ExifTool Windows mirror produced the official SHA-256. Refusing to bundle an unverified binary." }
+          $installer = Join-Path $env:RUNNER_TEMP "ExifTool_install_13.64_64.exe"
+          $expected = "7c5a343f221221c049c7a628a06bebdd6d2ced5b1e36f0af50f0e499b2405f48"
+          $url = "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/ExifTool_install_13.64_64.exe"
+          Invoke-WebRequest -Uri $url -OutFile $installer
+          $hash = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLower()
+          Write-Host "Publisher installer SHA-256: $hash"
+          if ($hash -ne $expected) { throw "ExifTool publisher installer checksum mismatch. Refusing to bundle it." }
           $extract = Join-Path $env:RUNNER_TEMP "xvsmdr-exiftool"
-          Expand-Archive -Path $archive -DestinationPath $extract -Force
-          $exe = Get-ChildItem -Path $extract -Recurse -Filter "exiftool(-k).exe" | Select-Object -First 1
-          if (-not $exe) { throw "ExifTool Windows executable was not found in the verified archive." }
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          $args = @("/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER","/DIR=$extract")
+          $process = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "ExifTool extraction failed with exit code $($process.ExitCode)." }
+          $exe = Get-ChildItem -Path $extract -Recurse -Filter "exiftool.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Verified ExifTool package did not contain exiftool.exe." }
           Copy-Item $exe.FullName (Join-Path $toolDir "exiftool.exe")
           $support = Join-Path $exe.DirectoryName "exiftool_files"
-          if (Test-Path $support) { Copy-Item $support (Join-Path $toolDir "exiftool_files") -Recurse -Force }
+          if (-not (Test-Path $support)) { throw "ExifTool support folder missing from publisher package." }
+          Copy-Item $support (Join-Path $toolDir "exiftool_files") -Recurse -Force
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/exiftool/exiftool/master/LICENSE" -OutFile (Join-Path $toolDir "ExifTool-GPL-3.0.txt")
           & (Join-Path $toolDir "exiftool.exe") -ver
       - name: Bundle verified ExifTool runtime (macOS)
