@@ -90,7 +90,7 @@ function setView(view) {
 function updateHeader() {
   const titles = {
     library: ["LIBRARY", "Your media library", "Browse, inspect and process files without uploading your media."],
-    image: ["IMAGE STUDIO", "Image editor", "Resize, crop and adjust selected images, then export copies."]
+    image: ["IMAGE STUDIO", "Image editor", "Resize, crop and adjust selected images, then export copies."],
     ai: ["PROVENANCE & AI SIGNALS", "AI signal checker", "Review embedded provenance, generator fingerprints and evidence. Not an authorship verdict."],
     website: ["PUBLIC WEBSITE AUDIT", "Website signal audit", "Check a public page for metadata, disclosure and repetitive-template signals."],
     settings: ["PREFERENCES", "Settings", "Control export behaviour, local storage and processing tools."]
