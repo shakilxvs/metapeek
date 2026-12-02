@@ -16,7 +16,7 @@ use std::{
     collections::HashMap,
     fs::{self, File},
     io::{Read, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
@@ -806,6 +806,7 @@ fn ip_is_public(ip: IpAddr) -> bool {
                 || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19)))
         }
         IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() { return ip_is_public(IpAddr::V4(mapped)); }
             let segments = v6.segments();
             let unique_local = (segments[0] & 0xfe00) == 0xfc00;
             let link_local = (segments[0] & 0xffc0) == 0xfe80;
@@ -814,33 +815,48 @@ fn ip_is_public(ip: IpAddr) -> bool {
     }
 }
 
-async fn validate_public_host(url: &Url) -> Result<(), String> {
+async fn resolve_public_host(url: &Url) -> Result<Vec<SocketAddr>, String> {
     let host = url.host_str().ok_or("URL does not contain a host.")?;
     let port = url.port_or_known_default().ok_or("URL has no usable port.")?;
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if !ip_is_public(ip) { return Err("Local, private or reserved network destinations are blocked.".into()); }
-        return Ok(());
+    if port != 80 && port != 443 {
+        return Err("Website audit only allows standard HTTP and HTTPS ports (80 and 443).".into());
     }
-    let addresses = tokio::net::lookup_host((host, port)).await.map_err(|e| format!("Could not resolve website host: {e}"))?;
-    let resolved: Vec<IpAddr> = addresses.map(|addr| addr.ip()).collect();
-    if resolved.is_empty() || resolved.iter().any(|ip| !ip_is_public(*ip)) {
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") || lower.ends_with(".internal") {
+        return Err("Local or internal hostnames are blocked.".into());
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if !ip_is_public(ip) {
+            return Err("Local, private or reserved network destinations are blocked.".into());
+        }
+        return Ok(vec![SocketAddr::new(ip, port)]);
+    }
+    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+        .await
+        .map_err(|e| format!("Could not resolve website host: {e}"))?
+        .collect();
+    if addresses.is_empty() || addresses.iter().any(|address| !ip_is_public(address.ip())) {
         return Err("The website resolves to a private or reserved address, so it was blocked.".into());
     }
-    Ok(())
+    Ok(addresses)
 }
 
 async fn fetch_public_html(initial: &str) -> Result<(String,String), String> {
     let mut url = Url::parse(initial).map_err(|e| format!("Invalid website URL: {e}"))?;
     if !["http","https"].contains(&url.scheme()) { return Err("Only public http:// and https:// websites can be audited.".into()); }
     if !url.username().is_empty() || url.password().is_some() { return Err("URLs containing embedded credentials are not accepted.".into()); }
-    let client = Client::builder()
-        .redirect(Policy::none())
-        .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(14))
-        .user_agent("XVSMDR-WebsiteAudit/0.1 (+local quality signal inspection)")
-        .build().map_err(|e| e.to_string())?;
     for _ in 0..6 {
-        validate_public_host(&url).await?;
+        // Validate DNS and pin this request to the exact public addresses that
+        // were checked, preventing a second lookup from rebinding to an internal IP.
+        let resolved = resolve_public_host(&url).await?;
+        let host = url.host_str().ok_or("URL does not contain a host.")?.to_string();
+        let client = Client::builder()
+            .resolve_to_addrs(&host, &resolved)
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(14))
+            .user_agent("XVSMDR-WebsiteAudit/0.1 (+local quality signal inspection)")
+            .build().map_err(|e| e.to_string())?;
         let response = client.get(url.clone()).header(header::ACCEPT, "text/html,application/xhtml+xml;q=0.9").send().await.map_err(|e| format!("Website request failed: {e}"))?;
         if response.status().is_redirection() {
             let location = response.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).ok_or("Website returned a redirect without a valid Location header.")?;
