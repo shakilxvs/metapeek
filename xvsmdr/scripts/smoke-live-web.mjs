@@ -79,7 +79,8 @@ try {
   // Exercise the browser WASM metadata reader and its inspector integration.
   await page.locator('[data-view="library"]').click();
   await page.locator('[data-action="inspect-selected"]').first().click();
-  await page.waitForFunction(() => document.querySelector("#job-status")?.textContent.includes("Inspecting files finished"), null, { timeout: 90000 });
+  await page.locator(".toast").filter({ hasText: "Inspecting files finished" }).waitFor({ state: "visible", timeout: 90000 });
+  assert.match(await page.locator(".toast").textContent(), /1 succeeded, 0 failed/);
   await page.locator('[data-inspector-tab="metadata"]').click();
   assert.ok((await page.locator(".inspector-content").textContent()).length > 10);
 
