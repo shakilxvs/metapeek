@@ -70,6 +70,38 @@ jobs:
           workspaces: xvsmdr/src-tauri -> target
       - name: Install frontend dependencies
         run: npm install --no-audit --no-fund
+      - name: Bundle verified ExifTool runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $toolDir = Join-Path (Get-Location) "src-tauri/tools"
+          New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
+          $archive = Join-Path $env:RUNNER_TEMP "exiftool-13.64_64.zip"
+          Invoke-WebRequest -Uri "https://sourceforge.net/projects/exiftool/files/exiftool-13.64_64.zip/download" -OutFile $archive
+          $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne "72c29c44d1e860eebcaefa71692d979af9858fe9a6d7d791a5e7f1dac77804af") { throw "ExifTool Windows archive checksum mismatch." }
+          $extract = Join-Path $env:RUNNER_TEMP "xvsmdr-exiftool"
+          Expand-Archive -Path $archive -DestinationPath $extract -Force
+          $exe = Get-ChildItem -Path $extract -Recurse -Filter "exiftool(-k).exe" | Select-Object -First 1
+          if (-not $exe) { throw "ExifTool Windows executable was not found in the verified archive." }
+          Copy-Item $exe.FullName (Join-Path $toolDir "exiftool.exe")
+          $support = Join-Path $exe.DirectoryName "exiftool_files"
+          if (Test-Path $support) { Copy-Item $support (Join-Path $toolDir "exiftool_files") -Recurse -Force }
+          & (Join-Path $toolDir "exiftool.exe") -ver
+      - name: Bundle verified ExifTool runtime (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/tools
+          curl --fail --location --retry 3 "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download" -o "$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz"
+          echo "dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc  $RUNNER_TEMP/Image-ExifTool-13.64.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz" -C "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/Image-ExifTool-13.64/exiftool" src-tauri/tools/exiftool
+          cp -R "$RUNNER_TEMP/Image-ExifTool-13.64/lib" src-tauri/tools/lib
+          cp "$RUNNER_TEMP/Image-ExifTool-13.64/ Changes" /dev/null 2>/dev/null || true
+          chmod 755 src-tauri/tools/exiftool
+          src-tauri/tools/exiftool -ver
       - name: Generate XVSMDR desktop icons
         run: npm run tauri -- icon ./public/xvsmdr.svg
       - name: Build native installer
