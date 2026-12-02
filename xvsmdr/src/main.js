@@ -1,0 +1,457 @@
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { classifyFile, analyzeAiSignals } from "./core.js";
+import "./styles.css";
+
+const app = document.querySelector("#app");
+const webPicker = document.querySelector("#web-files");
+const native = isTauri();
+const state = {
+  view: "library",
+  inspectorTab: "details",
+  currentPath: null,
+  filter: "all",
+  search: "",
+  files: [],
+  selected: new Set(),
+  inspectorOpen: true,
+  busy: false,
+  report: null,
+  websiteReport: null,
+  settings: {
+    autoSave: false,
+    exportDirectory: "",
+    preserveOrientation: true,
+    rememberLibrary: true
+  },
+  browserFiles: new Map()
+};
+
+const icons = {
+  library: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/>',
+  scan: '<path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2"/>',
+  metadata: '<path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M2 14h4m4-6h4m4 8h4"/>',
+  globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>',
+  settings: '<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/><path d="m19.4 15 1.1 1.9-1.8 3.1-2.2-.4a8 8 0 0 1-1.9 1.1l-.8 2.1h-3.6l-.8-2.1a8 8 0 0 1-1.9-1.1l-2.2.4-1.8-3.1L4.6 15a8 8 0 0 1 0-2l-1.1-1.9 1.8-3.1 2.2.4a8 8 0 0 1 1.9-1.1l.8-2.1h3.6l.8 2.1a8 8 0 0 1 1.9 1.1l2.2-.4 1.8 3.1-1.1 1.9a8 8 0 0 1 0 2Z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  upload: '<path d="M12 16V4m-4 4 4-4 4 4"/><path d="M20 16.5v3A1.5 1.5 0 0 1 18.5 21h-13A1.5 1.5 0 0 1 4 19.5v-3"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10H3Z"/>',
+  close: '<path d="m18 6-12 12M6 6l12 12"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>',
+  video: '<rect x="3" y="5" width="14" height="14" rx="2"/><path d="m17 10 4-3v10l-4-3"/>',
+  audio: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
+  download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5M12 15V3"/>',
+  shield: '<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/>',
+  crop: '<path d="M6 3v12a3 3 0 0 0 3 3h12"/><path d="M18 21V9a3 3 0 0 0-3-3H3"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0 1 11.6-2L20 12M4 12l2.8 5A7 7 0 0 0 18.4 15"/>',
+  external: '<path d="M14 3h7v7m-1-6-9 9"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  harddrive: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15h.01M11 15h.01M3 11h18"/>',
+  downloadFolder: '<path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/>'
+};
+
+function icon(name, size = 16) {
+  return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (icons[name] || icons.file) + '</svg>';
+}
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" })[char]);
+}
+function formatBytes(value) {
+  if (!Number.isFinite(Number(value))) return "—";
+  let n = Number(value), unit = 0;
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  while (n >= 1024 && unit < units.length - 1) { n /= 1024; unit++; }
+  return (unit && n < 10 ? n.toFixed(1) : Math.round(n)) + " " + units[unit];
+}
+function toast(message) {
+  let node = document.querySelector(".toast");
+  if (!node) { node = document.createElement("div"); node.className = "toast"; document.body.append(node); }
+  node.textContent = message;
+  node.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => node.classList.remove("show"), 3400);
+}
+function selectedFiles() {
+  return state.files.filter(item => state.selected.has(item.path || item.id));
+}
+function currentFile() {
+  return state.files.find(item => (item.path || item.id) === state.currentPath) || selectedFiles()[0] || null;
+}
+function setView(view) {
+  state.view = view;
+  render();
+}
+function updateHeader() {
+  const titles = {
+    library: ["LIBRARY", "Your media library", "Browse, inspect and process files without uploading your media."],
+    ai: ["PROVENANCE & AI SIGNALS", "AI signal checker", "Review embedded provenance, generator fingerprints and evidence. Not an authorship verdict."],
+    website: ["PUBLIC WEBSITE AUDIT", "Website signal audit", "Check a public page for metadata, disclosure and repetitive-template signals."],
+    settings: ["PREFERENCES", "Settings", "Control export behaviour, local storage and processing tools."]
+  };
+  const item = titles[state.view] || titles.library;
+  document.querySelector("#eyebrow").textContent = "XVSMDR / " + item[0];
+  document.querySelector("#page-title").textContent = item[1];
+  document.querySelector("#page-subtitle").textContent = item[2];
+  document.querySelectorAll("[data-view]").forEach(button => button.classList.toggle("active", button.dataset.view === state.view));
+}
+function renderStats() {
+  const counts = { all: state.files.length, image: 0, video: 0, audio: 0, document: 0, other: 0, exports: 0 };
+  for (const item of state.files) {
+    const kind = item.kind || classifyFile(item.name, item.mime);
+    counts[kind] = (counts[kind] || 0) + 1;
+    if (["pdf","document","presentation","spreadsheet"].includes(kind)) counts.document++;
+    if (item.last_export) counts.exports++;
+  }
+  document.querySelector("#stat-files").textContent = counts.all;
+  document.querySelector("#stat-images").textContent = counts.image;
+  document.querySelector("#stat-media").textContent = counts.video + counts.audio;
+  document.querySelector("#stat-exports").textContent = counts.exports;
+  const saveButton = document.querySelector("#save-exports");
+  if (saveButton) saveButton.classList.toggle("visible", state.files.some(item => Boolean(item.last_export)));
+  document.querySelectorAll("[data-filter]").forEach(button => {
+    const key = button.dataset.filter;
+    const label = key === "all" ? "All files" : key[0].toUpperCase() + key.slice(1) + "s";
+    button.textContent = label + " · " + (counts[key] || 0);
+    button.classList.toggle("active", state.filter === key);
+  });
+}
+function visibleFiles() {
+  const query = state.search.trim().toLowerCase();
+  return state.files.filter(item => {
+    const type = item.kind || classifyFile(item.name, item.mime);
+    return (state.filter === "all" || (state.filter === "document" ? ["pdf","document","presentation","spreadsheet"].includes(type) : type === state.filter)) && (!query || item.name.toLowerCase().includes(query));
+  });
+}
+function thumb(item) {
+  if (item.kind === "image" && item.preview) return '<img class="file-thumb-img" loading="lazy" src="' + escapeHtml(item.preview) + '" alt="">';
+  const kind = item.kind === "image" ? "image" : item.kind === "video" ? "video" : item.kind === "audio" ? "audio" : "file";
+  return '<div class="file-placeholder">' + icon(kind, 29) + '<span>' + escapeHtml((item.extension || item.name.split(".").pop() || "FILE").toUpperCase()) + '</span></div>';
+}
+function renderLibrary() {
+  const list = visibleFiles();
+  const selected = selectedFiles();
+  const grid = document.querySelector("#library-grid");
+  if (!list.length) {
+    grid.innerHTML = '<div class="empty-state"><div class="empty-icon">' + icon("folder", 27) + '</div><h3>Your workspace is ready</h3><p>Add files or a folder. XVSMDR keeps your source files where they are.</p><button class="button primary" data-action="add-files">' + icon("plus", 15) + ' Add files</button></div>';
+  } else {
+    grid.innerHTML = '<div class="masonry">' + list.map(item => {
+      const key = item.path || item.id;
+      return '<article class="media-card ' + (state.selected.has(key) ? "selected" : "") + '" data-card="' + escapeHtml(key) + '"><div class="media-card-visual" data-action="open-card" data-key="' + escapeHtml(key) + '">' + thumb(item) + '<div class="card-overlay"><button class="round-action" data-action="toggle-selection" data-key="' + escapeHtml(key) + '" aria-label="Select file">' + (state.selected.has(key) ? icon("check", 15) : "") + '</button><button class="round-action" data-action="inspect-file" data-key="' + escapeHtml(key) + '" aria-label="Inspect file">' + icon("scan", 15) + '</button></div></div><div class="media-card-info"><strong title="' + escapeHtml(item.name) + '">' + escapeHtml(item.name) + '</strong><div><span>' + formatBytes(item.size) + ' · ' + escapeHtml((item.kind || "file").toUpperCase()) + '</span><span class="status ' + (item.status === "error" ? "error" : item.status === "done" ? "done" : "") + '">' + escapeHtml(item.status || "Ready") + '</span></div></div></article>';
+    }).join("") + '</div>';
+  }
+  const bar = document.querySelector("#selection-bar");
+  bar.innerHTML = selected.length ? '<span><b>' + selected.length + '</b> selected</span><div class="grow"></div><button class="button subtle" data-action="inspect-selected">' + icon("scan", 14) + ' Inspect</button><button class="button subtle" data-action="edit-metadata">' + icon("edit", 14) + ' Edit metadata</button><button class="button danger" data-action="clean-selected">' + icon("shield", 14) + ' Clean metadata</button>' : "";
+  renderStats();
+}
+function detailRows(values) {
+  return Object.entries(values || {}).filter(([,v]) => v !== null && v !== undefined && String(v).trim() !== "").slice(0, 80).map(([key,value]) =>
+    '<div class="metadata-row"><span>' + escapeHtml(key) + '</span><b>' + escapeHtml(Array.isArray(value) ? value.join(", ") : typeof value === "object" ? JSON.stringify(value) : value) + '</b></div>'
+  ).join("");
+}
+function renderInspector() {
+  const pane = document.querySelector("#inspector");
+  const item = currentFile();
+  pane.classList.toggle("closed", !state.inspectorOpen);
+  document.querySelector("#workspace").classList.toggle("inspector-closed", !state.inspectorOpen);
+  document.querySelector("#inspector-title").textContent = state.view === "settings" ? "Preferences" : state.view === "website" ? "Audit report" : item ? item.name : "Inspector";
+  document.querySelector("#inspector-subtitle").textContent = item ? formatBytes(item.size) + " · " + (item.kind || "file") : "Select a file to inspect details.";
+  document.querySelectorAll("[data-inspector-tab]").forEach(button => button.classList.toggle("active", button.dataset.inspectorTab === state.inspectorTab));
+  if (state.view === "settings") { pane.querySelector(".inspector-content").innerHTML = settingsView(); return; }
+  if (state.view === "website") { pane.querySelector(".inspector-content").innerHTML = state.websiteReport ? websiteReportHtml(state.websiteReport) : '<div class="inspector-empty">Run a website audit to see its findings here.</div>'; return; }
+  if (!item) { pane.querySelector(".inspector-content").innerHTML = '<div class="inspector-empty">' + icon("info", 24) + '<p>Select one or more files in the library to inspect, edit or clean them.</p></div>'; return; }
+  const report = item.report;
+  if (state.inspectorTab === "metadata") {
+    pane.querySelector(".inspector-content").innerHTML = report ? '<div class="section-title">Embedded metadata</div><div class="metadata-list">' + detailRows(report.metadata) + '</div><div class="helper">Empty or missing fields are not proof that a file is human-created.</div>' : '<div class="inspector-empty">Metadata has not been inspected yet.<button class="button primary full" data-action="inspect-selected">Inspect file</button></div>';
+  } else if (state.inspectorTab === "ai") {
+    pane.querySelector(".inspector-content").innerHTML = report ? aiReportHtml(report.ai_assessment) : '<div class="inspector-empty">Run Inspect to collect metadata and provenance indicators.</div>';
+  } else {
+    pane.querySelector(".inspector-content").innerHTML = '<div class="inspector-preview">' + thumb(item) + '</div><div class="section-title">File information</div><div class="detail-grid"><div><small>Size</small><b>' + formatBytes(item.size) + '</b></div><div><small>Type</small><b>' + escapeHtml((item.kind || "file").toUpperCase()) + '</b></div><div><small>Modified</small><b>' + escapeHtml(item.modified_at || "—") + '</b></div><div><small>SHA-256</small><b class="hash">' + escapeHtml(report?.sha256 || "Not calculated") + '</b></div></div><div class="section-title">Quick actions</div><button class="button primary full" data-action="inspect-selected">' + icon("scan", 14) + ' Inspect metadata & provenance</button><button class="button subtle full" data-action="edit-metadata">' + icon("edit", 14) + ' Add / edit metadata</button><button class="button subtle full" data-action="clean-selected">' + icon("shield", 14) + ' Create cleaned copy</button>' + (report ? c2paHtml(report.c2pa) : "") + (item.last_export ? '<div class="export-result"><span>Latest export</span><b>' + escapeHtml(item.last_export) + '</b></div>' : "");
+  }
+}
+function aiReportHtml(result) {
+  if (!result) return '<div class="inspector-empty">No AI signal report available.</div>';
+  return '<div class="ai-summary"><div class="eyebrow-small">EVIDENCE SUMMARY</div><h3>' + escapeHtml(result.label || "Inconclusive") + '</h3><p>' + escapeHtml(result.level || "inconclusive") + '</p></div><div class="section-title">Indicators</div>' + ((result.indicators || []).length ? result.indicators.map(entry => '<div class="signal-row"><span class="signal-dot ' + escapeHtml(entry.strength || "low") + '"></span><div><b>' + escapeHtml(entry.kind) + '</b><p>' + escapeHtml(entry.detail) + '</p></div></div>').join("") : '<div class="inspector-empty compact">No obvious indicators were found in the inspected evidence.</div>') + '<div class="caveat">' + escapeHtml(result.caveat || "No definitive authorship decision can be made from this report.") + '</div>';
+}
+function c2paHtml(c2pa) {
+  if (!c2pa) return "";
+  return '<div class="section-title">Content Credentials</div><div class="credential-row"><b>' + escapeHtml(c2pa.state || "Not checked") + '</b><span>' + escapeHtml(c2pa.summary || "No manifest information returned.") + '</span></div>';
+}
+function websiteReportHtml(report) {
+  return '<div class="section-title">Page findings</div><div class="detail-grid"><div><small>Title</small><b>' + escapeHtml(report.title || "Not found") + '</b></div><div><small>Word sample</small><b>' + escapeHtml(report.word_count || 0) + '</b></div></div><div class="ai-summary"><div class="eyebrow-small">HEURISTIC INDICATORS</div><h3>' + escapeHtml(report.label || "No conclusion") + '</h3><p>Indicator score: ' + escapeHtml(report.score ?? "—") + '/100</p></div>' + (report.indicators || []).map(text => '<div class="signal-row"><span class="signal-dot low"></span><div><p>' + escapeHtml(text) + '</p></div></div>').join("") + '<div class="caveat">' + escapeHtml(report.caveat || "A single page cannot establish the origin or quality of a whole website.") + '</div>';
+}
+function settingsView() {
+  return '<div class="settings-block"><div class="section-title">Export behaviour</div><label class="setting-row"><span><b>Auto-save exports</b><small>When enabled, successful operations copy files directly into your export folder.</small></span><input id="auto-save" type="checkbox" ' + (state.settings.autoSave ? "checked" : "") + '></label><div class="field-label">Export folder</div><div class="path-box">' + escapeHtml(state.settings.exportDirectory || "Not selected") + '</div><button class="button subtle full" data-action="choose-export-folder">' + icon("folder", 14) + ' Choose export folder</button><div class="section-title">Processing</div><label class="setting-row"><span><b>Preserve image orientation & color profile</b><small>Keep these where the format and processor support preservation.</small></span><input id="preserve-orientation" type="checkbox" ' + (state.settings.preserveOrientation ? "checked" : "") + '></label><label class="setting-row"><span><b>Remember local library</b><small>Keep file paths and reports in the private local app database.</small></span><input id="remember-library" type="checkbox" ' + (state.settings.rememberLibrary ? "checked" : "") + '></label><div class="caveat">XVSMDR does not upload local files. Website audits contact the public URL you enter. AI signals are not proof of authorship.</div></div>';
+}
+
+async function loadLibrary() {
+  if (native) {
+    try { state.files = await invoke("list_library"); }
+    catch (error) { toast("Could not open the local library: " + error); }
+  } else {
+    try {
+      const raw = localStorage.getItem("xvsmdr-browser-index");
+      if (raw) state.files = JSON.parse(raw).map(item => ({ ...item, browserOnly: true, status: "Re-select file to inspect" }));
+    } catch {}
+  }
+  render();
+}
+function persistBrowserIndex() {
+  if (native) return;
+  const index = state.files.map(({id,name,size,kind,extension}) => ({id,name,size,kind,extension}));
+  try { localStorage.setItem("xvsmdr-browser-index", JSON.stringify(index)); } catch {}
+}
+async function addFiles() {
+  if (state.busy) return;
+  if (native) {
+    try {
+      const picked = await openDialog({ multiple: true, directory: false, title: "Add media and documents" });
+      if (!picked || !picked.length) return;
+      const added = await invoke("add_files_to_library", { paths: picked });
+      state.files = mergeByPath(state.files, added);
+      added.forEach(item => state.selected.add(item.path));
+      render();
+      toast("Added " + added.length + " item(s) to your local library.");
+    } catch (error) { toast("Could not add files: " + error); }
+  } else {
+    webPicker.click();
+  }
+}
+function mergeByPath(existing, incoming) {
+  const map = new Map(existing.map(item => [item.path || item.id, item]));
+  incoming.forEach(item => map.set(item.path || item.id, item));
+  return Array.from(map.values());
+}
+function addBrowserFiles(fileList) {
+  const files = Array.from(fileList || []);
+  for (const file of files) {
+    const id = "browser-" + crypto.randomUUID();
+    const item = { id, path: id, name: file.name, size: file.size, mime: file.type, kind: classifyFile(file.name, file.type), status: "Ready (browser mode)", browserOnly: true, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null };
+    state.files.push(item);
+    state.browserFiles.set(id, file);
+    state.selected.add(id);
+  }
+  persistBrowserIndex();
+  render();
+  toast("Added " + files.length + " file(s) to this browser session.");
+}
+async function inspectSelected() {
+  const targets = selectedFiles();
+  if (!targets.length) { toast("Select at least one file first."); return; }
+  if (!native) {
+    targets.forEach(item => {
+      const file = state.browserFiles.get(item.id);
+      item.report = { name: item.name, size: item.size, kind: item.kind, metadata: {}, c2pa: { state: "not_checked", summary: "C2PA verification is available in the native desktop build." }, ai_assessment: analyzeAiSignals() };
+      item.status = file ? "Basic browser inspection" : "Re-select file to inspect";
+    });
+    render();
+    toast("Browser inspection is limited to file basics. Use the desktop app for full metadata and C2PA checks.");
+    return;
+  }
+  await runSequential(targets, async item => {
+    const report = await invoke("inspect_file", { path: item.path });
+    item.report = report;
+    item.status = "Inspected";
+  }, "Inspecting files");
+}
+async function cleanSelected() {
+  const targets = selectedFiles();
+  if (!targets.length) { toast("Select files before cleaning."); return; }
+  if (!native) { toast("Metadata editing requires the native desktop app. Browser mode cannot safely rewrite arbitrary large files."); return; }
+  const confirmed = window.confirm("Create a cleaned copy of " + targets.length + " selected file(s)? The originals will never be overwritten.");
+  if (!confirmed) return;
+  await runSequential(targets, async item => {
+    const result = await invoke("clean_file", {
+      path: item.path,
+      autoSave: Boolean(state.settings.autoSave),
+      exportDirectory: state.settings.exportDirectory || null,
+      preserveOrientation: Boolean(state.settings.preserveOrientation)
+    });
+    item.last_export = result.output_path;
+    item.status = result.auto_saved ? "Export saved" : "Export ready";
+  }, "Cleaning metadata");
+}
+async function saveExports() {
+  if (!native) { toast("Export saving is available from the native desktop app."); return; }
+  try {
+    const folder = await openDialog({ directory: true, multiple: false, title: "Choose where to save XVSMDR exports" });
+    if (!folder) return;
+    const result = await invoke("save_pending_exports", { destination: folder });
+    toast("Saved " + result.saved + " export(s) to your chosen folder.");
+    await loadLibrary();
+  } catch (error) { toast("Could not save exports: " + error); }
+}
+async function editMetadata() {
+  const targets = selectedFiles();
+  if (!targets.length) { toast("Select at least one file first."); return; }
+  const item = targets[0];
+  if (!item.report) { toast("Inspect the file first so you can review its existing metadata."); return; }
+  const existing = item.report.metadata || {};
+  const current = tag => {
+    const key = Object.keys(existing).find(name => name.toLowerCase().endsWith(tag.toLowerCase()));
+    return key ? String(existing[key] ?? "") : "";
+  };
+  const fields = [
+    ["Title","Title",current("Title")],["ImageDescription","Description",current("ImageDescription")],
+    ["Artist","Creator / artist",current("Artist")],["Copyright","Copyright",current("Copyright")],
+    ["Make","Camera make",current("Make")],["Model","Camera model",current("Model")],
+    ["LensModel","Lens model",current("LensModel")],["DateTimeOriginal","Date taken",current("DateTimeOriginal")],
+    ["ISO","ISO",current("ISO")],["FNumber","Aperture",current("FNumber")],
+    ["ExposureTime","Shutter speed",current("ExposureTime")],["FocalLength","Focal length",current("FocalLength")]
+  ];
+  const values = {};
+  for (const [tag,label,value] of fields) {
+    const next = window.prompt("Set " + label + " (leave blank to skip):", value);
+    if (next === null) return;
+    if (next.trim()) values[tag] = next.trim();
+  }
+  if (!Object.keys(values).length) { toast("No changes entered."); return; }
+  await runSequential(targets, async target => {
+    const result = await invoke("write_metadata", {
+      path: target.path,
+      tags: values,
+      autoSave: Boolean(state.settings.autoSave),
+      exportDirectory: state.settings.exportDirectory || null
+    });
+    target.last_export = result.output_path;
+    target.status = result.auto_saved ? "Export saved" : "Metadata copy ready";
+  }, "Writing metadata");
+}
+async function auditWebsite() {
+  const input = document.querySelector("#website-url");
+  const url = input.value.trim();
+  if (!url) { toast("Enter a public website URL."); return; }
+  if (!native) { toast("Website audit runs in the native app so redirects and private-network destinations can be checked safely."); return; }
+  state.busy = true;
+  render();
+  try {
+    state.websiteReport = await invoke("audit_website", { url });
+    render();
+    toast("Website audit complete. Review the evidence and caveats.");
+  } catch (error) { toast("Website audit failed: " + error); }
+  finally { state.busy = false; render(); }
+}
+async function runSequential(targets, worker, label) {
+  if (state.busy) return;
+  state.busy = true;
+  state.view = "library";
+  render();
+  let done = 0, failures = 0;
+  for (const item of targets) {
+    item.status = "Working…";
+    render();
+    try { await worker(item); }
+    catch (error) { item.status = "Error"; item.error = String(error); failures++; }
+    done++;
+    document.querySelector("#job-status").textContent = label + " · " + done + " of " + targets.length;
+  }
+  state.busy = false;
+  render();
+  toast(label + " finished: " + (done - failures) + " succeeded, " + failures + " failed.");
+}
+function renderAiPage() {
+  const selected = selectedFiles();
+  return '<div class="tool-page"><div class="tool-hero"><span class="eyebrow-small">PROVENANCE WORKBENCH</span><h2>What evidence is inside this file?</h2><p>Scan embedded tags, C2PA Content Credentials and known generator fingerprints. Results are evidence-based and never presented as certainty.</p><button class="button primary" data-action="inspect-selected" ' + (!selected.length ? "disabled" : "") + '>' + icon("scan", 15) + ' Scan selected files (' + selected.length + ')</button></div><div class="tool-columns"><div class="tool-card"><h3>Verified provenance</h3><p>C2PA manifest presence, validation state and declared edit actions where supported.</p></div><div class="tool-card"><h3>Metadata indicators</h3><p>Generator names, prompt-like fields, model identifiers and authoring software tags.</p></div><div class="tool-card"><h3>Content signals</h3><p>Limited text-style indicators for document formats where extractable text is supported.</p></div></div><div class="caveat wide">No metadata is not proof of human creation. AI detectors can be wrong, especially after re-encoding, editing, screenshots or metadata stripping.</div></div>';
+}
+function renderWebsitePage() {
+  return '<div class="tool-page"><div class="tool-hero"><span class="eyebrow-small">PUBLIC-PAGE REVIEW</span><h2>Audit a website for low-quality automation signals</h2><p>XVSMDR checks a single public page for metadata, disclosure, repeated generic copy and template signals. It does not crawl the whole domain by default.</p><div class="website-input"><input id="website-url" type="url" placeholder="https://example.com" /><button class="button primary" data-action="audit-website" ' + (state.busy ? "disabled" : "") + '>' + icon("globe", 15) + ' Audit page</button></div><p class="helper">The request is made from your computer. Local/private network destinations and unsafe redirects are blocked.</p></div>' + (state.websiteReport ? '<div class="tool-card website-result"><h3>' + escapeHtml(state.websiteReport.label) + '</h3>' + websiteReportHtml(state.websiteReport) + '</div>' : "") + '</div>';
+}
+function renderSettingsPage() { return '<div class="settings-page">' + settingsView() + '<div class="tool-card"><h3>Privacy & storage</h3><p>Desktop library records live in a local SQLite database. Source media remains in its original location. Temporary and completed exports are stored locally until saved or cleared.</p><p>Web mode cannot access arbitrary local paths and cannot promise the same large-file processing capabilities as the desktop app.</p></div></div>'; }
+function render() {
+  updateHeader();
+  renderStats();
+  document.querySelector("#workspace").classList.toggle("inspector-closed", !state.inspectorOpen);
+  document.querySelector("#library-tools").classList.toggle("hidden", state.view !== "library");
+  document.querySelector("#library-grid").classList.toggle("hidden", state.view !== "library");
+  document.querySelector("#selection-bar").classList.toggle("hidden", state.view !== "library");
+  document.querySelector("#tool-page").innerHTML = state.view === "ai" ? renderAiPage() : state.view === "website" ? renderWebsitePage() : state.view === "settings" ? renderSettingsPage() : "";
+  if (state.view !== "library") {
+    document.querySelector("#library-tools").classList.add("hidden");
+    document.querySelector("#library-grid").classList.add("hidden");
+    document.querySelector("#selection-bar").classList.add("hidden");
+  }
+  if (state.view === "library") renderLibrary();
+  else document.querySelector("#selection-bar").innerHTML = "";
+  document.querySelector("#job-status").textContent = state.busy ? "Processing one file at a time…" : "Ready";
+  renderInspector();
+}
+async function chooseExportFolder() {
+  if (!native) { toast("Choose an export folder from the desktop app."); return; }
+  try {
+    const folder = await openDialog({ directory: true, multiple: false, title: "Choose default export folder" });
+    if (folder) { state.settings.exportDirectory = folder; saveSettings(); render(); }
+  } catch (error) { toast("Folder selection failed: " + error); }
+}
+function loadSettings() {
+  try { state.settings = { ...state.settings, ...JSON.parse(localStorage.getItem("xvsmdr-settings") || "{}") }; } catch {}
+}
+function saveSettings() {
+  localStorage.setItem("xvsmdr-settings", JSON.stringify(state.settings));
+  toast("Settings saved on this device.");
+}
+function bindEvents() {
+  document.addEventListener("click", async event => {
+    const control = event.target.closest("[data-action],[data-view],[data-filter],[data-inspector-tab]");
+    if (!control) return;
+    if (control.dataset.view) { setView(control.dataset.view); return; }
+    if (control.dataset.filter) { state.filter = control.dataset.filter; render(); return; }
+    if (control.dataset.inspectorTab) { state.inspectorTab = control.dataset.inspectorTab; renderInspector(); return; }
+    const action = control.dataset.action;
+    const key = control.dataset.key;
+    if (action === "add-files") await addFiles();
+    else if (action === "add-folder") {
+      if (!native) { toast("Folder import is available in the desktop app."); return; }
+      try { const folder = await openDialog({ directory: true, multiple: false }); if (folder) { const added = await invoke("add_folder_to_library", { folder }); state.files = mergeByPath(state.files, added); added.forEach(item => state.selected.add(item.path)); render(); } } catch (error) { toast("Folder import failed: " + error); }
+    }
+    else if (action === "toggle-selection") {
+      state.currentPath = key;
+      if (state.selected.has(key)) state.selected.delete(key); else state.selected.add(key);
+      render();
+    }
+    else if (action === "open-card" || action === "inspect-file") {
+      state.currentPath = key;
+      if (!state.selected.has(key)) { state.selected.clear(); state.selected.add(key); }
+      state.inspectorOpen = true;
+      state.inspectorTab = "details";
+      render();
+    }
+    else if (action === "inspect-selected") await inspectSelected();
+    else if (action === "clean-selected") await cleanSelected();
+    else if (action === "select-visible") { visibleFiles().forEach(item => state.selected.add(item.path || item.id)); render(); }
+    else if (action === "clear-selection") { state.selected.clear(); render(); }
+    else if (action === "edit-metadata") await editMetadata();
+    else if (action === "save-exports") await saveExports();
+    else if (action === "audit-website") await auditWebsite();
+    else if (action === "choose-export-folder") await chooseExportFolder();
+    else if (action === "close-inspector") { state.inspectorOpen = false; render(); }
+    else if (action === "open-inspector") { state.inspectorOpen = true; render(); }
+    else if (action === "save-settings") saveSettings();
+  });
+  document.querySelector("#add-files").addEventListener("click", addFiles);
+  document.querySelector("#save-exports").addEventListener("click", saveExports);
+  document.querySelector("#search").addEventListener("input", event => { state.search = event.target.value; renderLibrary(); });
+  webPicker.addEventListener("change", event => { addBrowserFiles(event.target.files); webPicker.value = ""; });
+  document.addEventListener("change", event => {
+    if (event.target.id === "auto-save") state.settings.autoSave = event.target.checked;
+    if (event.target.id === "preserve-orientation") state.settings.preserveOrientation = event.target.checked;
+    if (event.target.id === "remember-library") state.settings.rememberLibrary = event.target.checked;
+    if (["auto-save","preserve-orientation","remember-library"].includes(event.target.id)) localStorage.setItem("xvsmdr-settings", JSON.stringify(state.settings));
+  });
+  const drop = document.querySelector("#dropzone");
+  drop.addEventListener("dragover", event => { event.preventDefault(); drop.classList.add("dragging"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("dragging"));
+  drop.addEventListener("drop", async event => {
+    event.preventDefault(); drop.classList.remove("dragging");
+    if (native) { toast("For desktop drag-and-drop, add paths using Add files or Add folder."); }
+    else addBrowserFiles(event.dataTransfer.files);
+  });
+}
+loadSettings();
+bindEvents();
+render();
+loadLibrary();
