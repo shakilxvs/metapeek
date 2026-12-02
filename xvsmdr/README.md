@@ -74,3 +74,8 @@ GitHub Actions builds the web frontend and native packages on macOS and Windows.
 - Browser mode with browser security and file-size limitations.
 
 No user media is uploaded by the desktop file-analysis engine. Website audit necessarily makes a request to the URL the user enters.
+
+
+## CI validation
+
+The XVSMDR CI workflow is enabled on the repository default branch and validates changes in this project folder for pull requests and the rebuild branch.
