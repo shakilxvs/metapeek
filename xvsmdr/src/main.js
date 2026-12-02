@@ -313,13 +313,26 @@ async function inspectSelected() {
   const targets = selectedFiles();
   if (!targets.length) { toast("Select at least one file first."); return; }
   if (!native) {
-    targets.forEach(item => {
-      const file = state.browserFiles.get(item.id);
-      item.report = { name: item.name, size: item.size, kind: item.kind, metadata: {}, c2pa: { state: "not_checked", summary: "C2PA verification is available in the native desktop build." }, ai_assessment: analyzeAiSignals() };
-      item.status = file ? "Basic browser inspection" : "Re-select file to inspect";
-    });
-    render();
-    toast("Browser inspection is limited to file basics. Use the desktop app for full metadata and C2PA checks.");
+    await runSequential(targets, async item => {
+      const file = await getBrowserFile(item);
+      if (!file) throw new Error("Re-select this file before inspecting it.");
+      if (file.size > BROWSER_METADATA_MAX) throw new Error("Browser metadata inspection is limited to 75 MB per file. Use the desktop app for larger files.");
+      const tool = await getBrowserExifTool();
+      const parsed = await tool.parseMetadata(file, {
+        args: ["-m","-q","-j","-G1","-a","-s","-n"],
+        transform: raw => JSON.parse(raw)
+      });
+      if (!parsed.success) throw new Error(parsed.error || "Metadata inspection failed for this format.");
+      const metadata = Array.isArray(parsed.data) ? parsed.data[0] : parsed.data;
+      let sample = "";
+      if (["txt","md","csv"].includes(item.name.split(".").pop().toLowerCase()) && file.size <= 1024 * 1024) sample = await file.text();
+      item.report = {
+        name:item.name,size:item.size,kind:item.kind,metadata:metadata || {},
+        c2pa:{state:"not_checked",summary:"C2PA cryptographic validation is available in the native desktop build."},
+        ai_assessment:analyzeAiSignals({tags:metadata || {},text:sample})
+      };
+      item.status = "Inspected (browser)";
+    }, "Inspecting files");
     return;
   }
   await runSequential(targets, async item => {
@@ -331,9 +344,24 @@ async function inspectSelected() {
 async function cleanSelected() {
   const targets = selectedFiles();
   if (!targets.length) { toast("Select files before cleaning."); return; }
-  if (!native) { toast("Metadata editing requires the native desktop app. Browser mode cannot safely rewrite arbitrary large files."); return; }
-  const confirmed = window.confirm("Create a cleaned copy of " + targets.length + " selected file(s)? The originals will never be overwritten.");
+  const confirmed = window.confirm("Create cleaned copies of " + targets.length + " selected file(s)? The originals will never be overwritten.");
   if (!confirmed) return;
+  if (!native) {
+    await runSequential(targets, async item => {
+      const file = await getBrowserFile(item);
+      if (!file) throw new Error("Re-select this file before cleaning.");
+      if (file.size > BROWSER_METADATA_MAX) throw new Error("Browser cleaning is limited to 75 MB per file. Use the desktop app for larger files.");
+      const tool = await getBrowserExifTool();
+      const args = ["-m","-q","-all="];
+      if (state.settings.preserveOrientation && item.kind === "image") args.push("-TagsFromFile","@","-Orientation","-ICC_Profile");
+      const result = await tool.writeMetadata(file, {}, { args });
+      if (!result.success) throw new Error(result.error || "This format does not support browser-side metadata rewriting.");
+      item.browserExport = new Blob([result.data], { type:file.type || "application/octet-stream" });
+      item.browserExportName = "cleaned_" + item.name;
+      item.status = "Cleaned copy ready";
+    }, "Cleaning metadata");
+    return;
+  }
   await runSequential(targets, async item => {
     const result = await invoke("clean_file", {
       path: item.path,
@@ -372,7 +400,6 @@ async function saveExports() {
 async function editMetadata() {
   const targets = selectedFiles();
   if (!targets.length) { toast("Select at least one file first."); return; }
-  if (!native) { toast("Metadata editing is available in the desktop build."); return; }
   if (targets.some(item => !item.report)) {
     await inspectSelected();
     if (targets.some(item => !item.report)) { toast("Some selected files could not be inspected. Review their errors first."); return; }
@@ -440,14 +467,26 @@ async function editMetadata() {
     submit.disabled = true;
     submit.textContent = "Applying metadata…";
     await runSequential(targets, async target => {
-      const result = await invoke("write_metadata", {
-        path: target.path,
-        tags,
-        autoSave: Boolean(state.settings.autoSave),
-        exportDirectory: state.settings.exportDirectory || null
-      });
-      target.last_export = result.output_path;
-      target.status = result.auto_saved ? "Export saved" : "Metadata copy ready";
+      if (native) {
+        const result = await invoke("write_metadata", {
+          path: target.path,
+          tags,
+          autoSave: Boolean(state.settings.autoSave),
+          exportDirectory: state.settings.exportDirectory || null
+        });
+        target.last_export = result.output_path;
+        target.status = result.auto_saved ? "Export saved" : "Metadata copy ready";
+      } else {
+        const file = await getBrowserFile(target);
+        if (!file) throw new Error("Re-select this file before editing metadata.");
+        if (file.size > BROWSER_METADATA_MAX) throw new Error("Browser metadata editing is limited to 75 MB per file. Use the desktop app for larger files.");
+        const tool = await getBrowserExifTool();
+        const result = await tool.writeMetadata(file, tags, { args:["-m","-q"] });
+        if (!result.success) throw new Error(result.error || "This format does not support browser-side metadata writing.");
+        target.browserExport = new Blob([result.data], { type:file.type || "application/octet-stream" });
+        target.browserExportName = "metadata_" + target.name;
+        target.status = "Metadata copy ready";
+      }
     }, "Writing metadata");
     close();
   });
