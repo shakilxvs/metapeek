@@ -8,6 +8,8 @@ const webPicker = document.querySelector("#web-files");
 const native = isTauri();
 const state = {
   view: "library",
+  inspectorTab: "details",
+  currentPath: null,
   filter: "all",
   search: "",
   files: [],
@@ -99,16 +101,19 @@ function updateHeader() {
   document.querySelectorAll("[data-view]").forEach(button => button.classList.toggle("active", button.dataset.view === state.view));
 }
 function renderStats() {
-  const counts = { all: state.files.length, image: 0, video: 0, audio: 0, other: 0, exports: 0 };
+  const counts = { all: state.files.length, image: 0, video: 0, audio: 0, document: 0, other: 0, exports: 0 };
   for (const item of state.files) {
     const kind = item.kind || classifyFile(item.name, item.mime);
     counts[kind] = (counts[kind] || 0) + 1;
+    if (["pdf","document","presentation","spreadsheet"].includes(kind)) counts.document++;
     if (item.last_export) counts.exports++;
   }
   document.querySelector("#stat-files").textContent = counts.all;
   document.querySelector("#stat-images").textContent = counts.image;
   document.querySelector("#stat-media").textContent = counts.video + counts.audio;
   document.querySelector("#stat-exports").textContent = counts.exports;
+  const saveButton = document.querySelector("#save-exports");
+  if (saveButton) saveButton.classList.toggle("visible", state.files.some(item => Boolean(item.last_export)));
   document.querySelectorAll("[data-filter]").forEach(button => {
     const key = button.dataset.filter;
     const label = key === "all" ? "All files" : key[0].toUpperCase() + key.slice(1) + "s";
@@ -417,6 +422,8 @@ function bindEvents() {
     }
     else if (action === "inspect-selected") await inspectSelected();
     else if (action === "clean-selected") await cleanSelected();
+    else if (action === "select-visible") { visibleFiles().forEach(item => state.selected.add(item.path || item.id)); render(); }
+    else if (action === "clear-selection") { state.selected.clear(); render(); }
     else if (action === "edit-metadata") await editMetadata();
     else if (action === "save-exports") await saveExports();
     else if (action === "audit-website") await auditWebsite();
@@ -426,7 +433,6 @@ function bindEvents() {
     else if (action === "save-settings") saveSettings();
   });
   document.querySelector("#add-files").addEventListener("click", addFiles);
-  document.querySelector("#add-folder").addEventListener("click", () => document.querySelector('[data-action="add-folder"]').click());
   document.querySelector("#save-exports").addEventListener("click", saveExports);
   document.querySelector("#search").addEventListener("input", event => { state.search = event.target.value; renderLibrary(); });
   webPicker.addEventListener("change", event => { addBrowserFiles(event.target.files); webPicker.value = ""; });
