@@ -113,7 +113,7 @@ function renderStats() {
   document.querySelector("#stat-media").textContent = counts.video + counts.audio;
   document.querySelector("#stat-exports").textContent = counts.exports;
   const saveButton = document.querySelector("#save-exports");
-  if (saveButton) saveButton.classList.toggle("visible", state.files.some(item => Boolean(item.last_export)));
+  if (saveButton) saveButton.classList.toggle("visible", state.files.some(item => Boolean(item.last_export || item.browserExport)));
   document.querySelectorAll("[data-filter]").forEach(button => {
     const key = button.dataset.filter;
     const label = key === "all" ? "All files" : key[0].toUpperCase() + key.slice(1) + "s";
@@ -277,7 +277,21 @@ async function cleanSelected() {
   }, "Cleaning metadata");
 }
 async function saveExports() {
-  if (!native) { toast("Export saving is available from the native desktop app."); return; }
+  if (!native) {
+    const exports = state.files.filter(item => item.browserExport instanceof Blob);
+    if (!exports.length) { toast("No browser exports are ready."); return; }
+    for (const item of exports) {
+      const url = URL.createObjectURL(item.browserExport);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = item.browserExportName || ("xvsmdr_" + item.name);
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+    toast("Downloaded " + exports.length + " browser export(s).");
+    return;
+  }
   try {
     const folder = await openDialog({ directory: true, multiple: false, title: "Choose where to save XVSMDR exports" });
     if (!folder) return;
@@ -370,6 +384,98 @@ async function editMetadata() {
   });
   modal.querySelector("input")?.focus();
 }
+async function resizeSelectedImages() {
+  const targets = selectedFiles().filter(item => item.kind === "image");
+  if (!targets.length) { toast("Select at least one image in the library."); return; }
+  const form = document.querySelector("#image-editor-form");
+  if (!form) { toast("Image editor settings are unavailable."); return; }
+  const values = Object.fromEntries(new FormData(form).entries());
+  const width = Number(values.width);
+  const quality = Math.max(40, Math.min(100, Number(values.quality) || 92));
+  const brightness = Math.max(-100, Math.min(100, Number(values.brightness) || 0));
+  const contrast = Math.max(-80, Math.min(80, Number(values.contrast) || 0));
+  const rotation = Number(values.rotation) || 0;
+  if (!Number.isFinite(width) || width < 64 || width > 10000) {
+    toast("Output width must be between 64 and 10,000 pixels."); return;
+  }
+  if (values.ratio === "custom" && !/^\s*\d+(?:\.\d+)?\s*:\s*\d+(?:\.\d+)?\s*$/.test(values.customRatio || "")) {
+    toast("Enter a custom ratio such as 4:5."); return;
+  }
+  if (native) {
+    await runSequential(targets, async item => {
+      const result = await invoke("resize_image", {
+        path: item.path,
+        ratio: values.ratio,
+        customRatio: values.ratio === "custom" ? values.customRatio : null,
+        width,
+        fit: values.fit,
+        outputFormat: values.outputFormat,
+        quality,
+        rotation,
+        flipHorizontal: values.flipHorizontal === "true",
+        brightness,
+        contrast,
+        autoSave: Boolean(state.settings.autoSave),
+        exportDirectory: state.settings.exportDirectory || null
+      });
+      item.last_export = result.output_path;
+      item.status = result.auto_saved ? "Export saved" : "Image export ready";
+    }, "Resizing images");
+    return;
+  }
+  await runSequential(targets, async item => {
+    const file = state.browserFiles.get(item.id);
+    if (!file) throw new Error("Re-select this file in browser mode before editing.");
+    if (file.size > 150 * 1024 * 1024) throw new Error("Browser editing is limited to files under 150 MB. Use the desktop app for larger files.");
+    const bitmap = await createImageBitmap(file);
+    try {
+      const angle = ((rotation % 360) + 360) % 360;
+      const sw = angle % 180 ? bitmap.height : bitmap.width;
+      const sh = angle % 180 ? bitmap.width : bitmap.height;
+      if (sw * sh > 40_000_000) throw new Error("This image exceeds the 40 megapixel browser safety limit. Use the desktop app.");
+      const source = document.createElement("canvas");
+      source.width = sw; source.height = sh;
+      const sourceContext = source.getContext("2d");
+      sourceContext.translate(sw / 2, sh / 2);
+      sourceContext.rotate(angle * Math.PI / 180);
+      sourceContext.scale(values.flipHorizontal === "true" ? -1 : 1, 1);
+      sourceContext.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2);
+      const ratio = values.ratio === "custom" ? values.customRatio : values.ratio;
+      const ratioParts = ratio === "original" ? null : ratio.split(":").map(Number);
+      const targetRatio = ratioParts ? ratioParts[0] / ratioParts[1] : sw / sh;
+      const outWidth = width, outHeight = Math.max(1, Math.round(width / targetRatio));
+      if (outWidth * outHeight > 40_000_000) throw new Error("Requested output exceeds 40 megapixels.");
+      const canvas = document.createElement("canvas");
+      canvas.width = outWidth; canvas.height = outHeight;
+      const ctx = canvas.getContext("2d", { alpha: values.outputFormat !== "image/jpeg" });
+      if (values.outputFormat === "image/jpeg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, outWidth, outHeight); }
+      ctx.filter = "brightness(" + (100 + brightness) + "%) contrast(" + (100 + contrast) + "%)";
+      if (values.fit === "cover") {
+        const sourceRatio = sw / sh;
+        let sx = 0, sy = 0, cropW = sw, cropH = sh;
+        if (sourceRatio > targetRatio) { cropW = sh * targetRatio; sx = (sw - cropW) / 2; }
+        else { cropH = sw / targetRatio; sy = (sh - cropH) / 2; }
+        ctx.drawImage(source, sx, sy, cropW, cropH, 0, 0, outWidth, outHeight);
+      } else {
+        const scale = Math.min(outWidth / sw, outHeight / sh);
+        const drawW = sw * scale, drawH = sh * scale;
+        ctx.drawImage(source, (outWidth - drawW) / 2, (outHeight - drawH) / 2, drawW, drawH);
+      }
+      const blob = await new Promise((resolve, reject) => canvas.toBlob(
+        value => value ? resolve(value) : reject(new Error("Image export failed")),
+        values.outputFormat,
+        quality / 100
+      ));
+      const extension = values.outputFormat === "image/png" ? "png" : values.outputFormat === "image/webp" ? "webp" : "jpg";
+      const stem = item.name.replace(/\.[^.]+$/, "");
+      item.browserExport = blob;
+      item.browserExportName = stem + "_" + String(ratio).replace(":", "x") + "." + extension;
+      item.status = "Image export ready";
+      source.width = 1; source.height = 1; canvas.width = 1; canvas.height = 1;
+    } finally { bitmap.close(); }
+  }, "Resizing images");
+}
+
 async function auditWebsite() {
   const input = document.querySelector("#website-url");
   const url = input.value.trim();
@@ -470,6 +576,7 @@ function bindEvents() {
     }
     else if (action === "inspect-selected") await inspectSelected();
     else if (action === "clean-selected") await cleanSelected();
+    else if (action === "resize-selected") await resizeSelectedImages();
     else if (action === "select-visible") { visibleFiles().forEach(item => state.selected.add(item.path || item.id)); render(); }
     else if (action === "clear-selection") { state.selected.clear(); render(); }
     else if (action === "edit-metadata") await editMetadata();
