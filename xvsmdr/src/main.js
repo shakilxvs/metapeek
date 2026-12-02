@@ -90,6 +90,7 @@ function setView(view) {
 function updateHeader() {
   const titles = {
     library: ["LIBRARY", "Your media library", "Browse, inspect and process files without uploading your media."],
+    image: ["IMAGE STUDIO", "Image editor", "Resize, crop and adjust selected images, then export copies."]
     ai: ["PROVENANCE & AI SIGNALS", "AI signal checker", "Review embedded provenance, generator fingerprints and evidence. Not an authorship verdict."],
     website: ["PUBLIC WEBSITE AUDIT", "Website signal audit", "Check a public page for metadata, disclosure and repetitive-template signals."],
     settings: ["PREFERENCES", "Settings", "Control export behaviour, local storage and processing tools."]
@@ -164,6 +165,7 @@ function renderInspector() {
   document.querySelectorAll("[data-inspector-tab]").forEach(button => button.classList.toggle("active", button.dataset.inspectorTab === state.inspectorTab));
   if (state.view === "settings") { pane.querySelector(".inspector-content").innerHTML = '<div class="inspector-empty">Preferences are shown in the main workspace.</div>'; return; }
   if (state.view === "website") { pane.querySelector(".inspector-content").innerHTML = state.websiteReport ? websiteReportHtml(state.websiteReport) : '<div class="inspector-empty">Run a website audit to see its findings here.</div>'; return; }
+  if (state.view === "image") { pane.querySelector(".inspector-content").innerHTML = '<div class="inspector-empty">Image settings are available in the main editor. Original files are never overwritten.</div>'; return; }
   if (!item) { pane.querySelector(".inspector-content").innerHTML = '<div class="inspector-empty">' + icon("info", 24) + '<p>Select one or more files in the library to inspect, edit or clean them.</p></div>'; return; }
   const report = item.report;
   if (state.inspectorTab === "metadata") {
@@ -515,6 +517,13 @@ function renderAiPage() {
 function renderWebsitePage() {
   return '<div class="tool-page"><div class="tool-hero"><span class="eyebrow-small">PUBLIC-PAGE REVIEW</span><h2>Audit a website for low-quality automation signals</h2><p>XVSMDR checks a single public page for metadata, disclosure, repeated generic copy and template signals. It does not crawl the whole domain by default.</p><div class="website-input"><input id="website-url" type="url" placeholder="https://example.com" /><button class="button primary" data-action="audit-website" ' + (state.busy ? "disabled" : "") + '>' + icon("globe", 15) + ' Audit page</button></div><p class="helper">The request is made from your computer. Local/private network destinations and unsafe redirects are blocked.</p></div>' + (state.websiteReport ? '<div class="tool-card website-result"><h3>' + escapeHtml(state.websiteReport.label) + '</h3>' + websiteReportHtml(state.websiteReport) + '</div>' : "") + '</div>';
 }
+function renderImagePage() {
+  const imageCount = selectedFiles().filter(item => item.kind === "image").length;
+  const ratios = [["original","Original"],["1:1","Square"],["4:5","Portrait"],["3:4","3:4"],["3:2","Landscape"],["16:9","Wide"],["9:16","Story"],["custom","Custom"]];
+  return '<div class="tool-page"><div class="tool-hero"><span class="eyebrow-small">IMAGE STUDIO</span><h2>Resize and compose image exports</h2><p>Choose a frame, output size and format. The editor creates new files and never changes the originals. Desktop processing runs natively, one image at a time.</p></div><form id="image-editor-form" class="image-editor-card"><div class="section-title">Aspect ratio</div><div class="image-ratio-grid">' +
+    ratios.map(([value,label]) => '<label class="image-ratio"><input type="radio" name="ratio" value="' + value + '" ' + (value === "original" ? "checked" : "") + '><span class="ratio-outline" data-ratio="' + value + '"></span><b>' + label + '</b></label>').join("") +
+    '</div><div class="image-editor-fields"><label><span>Custom ratio (width:height)</span><input name="customRatio" value="4:5" placeholder="4:5"></label><label><span>Output width (pixels)</span><input name="width" type="number" min="64" max="10000" value="2048"></label><label><span>Crop behaviour</span><select name="fit"><option value="cover">Fill frame · crop edges</option><option value="contain">Fit entire image · no crop</option></select></label><label><span>Output format</span><select name="outputFormat"><option value="image/jpeg">JPEG</option><option value="image/png">PNG</option><option value="image/webp">WebP</option></select></label><label><span>JPEG quality</span><input name="quality" type="number" min="40" max="100" value="92"></label><label><span>Rotation</span><select name="rotation"><option value="0">0°</option><option value="90">90° clockwise</option><option value="180">180°</option><option value="270">270°</option></select></label><label><span>Flip</span><select name="flipHorizontal"><option value="false">No flip</option><option value="true">Horizontal</option></select></label><label><span>Brightness (-100 to 100)</span><input name="brightness" type="number" min="-100" max="100" value="0"></label><label><span>Contrast (-80 to 80)</span><input name="contrast" type="number" min="-80" max="80" value="0"></label></div><div class="image-editor-footer"><span>' + imageCount + ' selected image(s) ready for editing.</span><button class="button primary" type="button" data-action="resize-selected" ' + (imageCount ? "" : "disabled") + '>Export resized images</button></div><p class="helper">Desktop safety limits: 40 megapixels per output and a 512 MiB decoder allocation budget. Some RAW, HEIC or animated formats may require conversion. Browser mode has stricter practical limits.</p></form></div>';
+}
 function renderSettingsPage() { return '<div class="settings-page">' + settingsView() + '<div class="tool-card"><h3>Privacy & storage</h3><p>Desktop library records live in a local SQLite database. Source media remains in its original location. Temporary and completed exports are stored locally until saved or cleared.</p><p>Web mode cannot access arbitrary local paths and cannot promise the same large-file processing capabilities as the desktop app.</p></div></div>'; }
 function render() {
   updateHeader();
@@ -523,7 +532,7 @@ function render() {
   document.querySelector("#library-tools").classList.toggle("hidden", state.view !== "library");
   document.querySelector("#library-grid").classList.toggle("hidden", state.view !== "library");
   document.querySelector("#selection-bar").classList.toggle("hidden", state.view !== "library");
-  document.querySelector("#tool-page").innerHTML = state.view === "ai" ? renderAiPage() : state.view === "website" ? renderWebsitePage() : state.view === "settings" ? renderSettingsPage() : "";
+  document.querySelector("#tool-page").innerHTML = state.view === "ai" ? renderAiPage() : state.view === "website" ? renderWebsitePage() : state.view === "settings" ? renderSettingsPage() : state.view === "image" ? renderImagePage() : "";
   if (state.view !== "library") {
     document.querySelector("#library-tools").classList.add("hidden");
     document.querySelector("#library-grid").classList.add("hidden");
