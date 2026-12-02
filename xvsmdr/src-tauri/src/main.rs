@@ -248,7 +248,7 @@ fn insert_entry(conn: &Connection, item: &LibraryEntry) -> Result<(), String> {
 fn list_entries(conn: &Connection) -> Result<Vec<LibraryEntry>, String> {
     let mut stmt = conn.prepare(
         "SELECT f.path,f.name,f.size,f.extension,f.mime,f.kind,f.modified_at,
-         (SELECT output_path FROM exports e WHERE e.source_path=f.path ORDER BY e.id DESC LIMIT 1)
+         (SELECT output_path FROM exports e WHERE e.source_path=f.path AND e.auto_saved=0 ORDER BY e.id DESC LIMIT 1)
          FROM files f ORDER BY f.added_at DESC"
     ).map_err(|e| e.to_string())?;
     let rows = stmt.query_map([], |row| {
