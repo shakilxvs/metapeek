@@ -3,6 +3,7 @@
 use c2pa::Reader;
 use futures_util::StreamExt;
 use infer::Infer;
+use image::{imageops, DynamicImage, ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, Limits};
 use mime_guess::MimeGuess;
 use regex::Regex;
 use reqwest::{header, redirect::Policy, Client, StatusCode};
@@ -478,6 +479,133 @@ fn add_folder_to_library(folder: String, state: State<'_, AppState>) -> Result<V
 }
 
 #[tauri::command]
+fn resize_image(
+    state: State<'_, AppState>,
+    path: String,
+    ratio: String,
+    custom_ratio: Option<String>,
+    width: u32,
+    fit: String,
+    output_format: String,
+    quality: u8,
+    rotation: u16,
+    flip_horizontal: bool,
+    brightness: i16,
+    contrast: f32,
+    auto_save: bool,
+    export_directory: Option<String>,
+) -> Result<ExportResult, String> {
+    let source = PathBuf::from(&path).canonicalize().map_err(|e| format!("Cannot access image: {e}"))?;
+    if !source.is_file() { return Err("Source is not a regular file.".into()); }
+    let extension = source.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    let mime = mime_for(&source);
+    if infer_kind(&extension, &mime) != "image" { return Err("Image editing is only available for image files.".into()); }
+    let mut reader = ImageReader::open(&source)
+        .map_err(|e| format!("Could not open image: {e}"))?
+        .with_guessed_format()
+        .map_err(|e| format!("Could not identify image format: {e}"))?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(40_000);
+    limits.max_image_height = Some(40_000);
+    limits.max_alloc = Some(512 * 1024 * 1024);
+    reader.limits(limits);
+    let mut image = reader.decode().map_err(|e| format!("Image decode failed or exceeded the 512 MiB safety limit: {e}"))?;
+
+    image = match rotation {
+        90 => image.rotate90(),
+        180 => image.rotate180(),
+        270 => image.rotate270(),
+        0 => image,
+        _ => return Err("Rotation must be 0, 90, 180 or 270 degrees.".into()),
+    };
+    if flip_horizontal { image = image.fliph(); }
+    image = image.brighten(brightness.clamp(-100, 100) as i32 * 2);
+    image = image.adjust_contrast(contrast.clamp(-80.0, 80.0));
+
+    let (source_width, source_height) = image.dimensions();
+    let aspect = match ratio.as_str() {
+        "original" => source_width as f64 / source_height.max(1) as f64,
+        "1:1" => 1.0,
+        "4:5" => 4.0 / 5.0,
+        "3:4" => 3.0 / 4.0,
+        "3:2" => 3.0 / 2.0,
+        "16:9" => 16.0 / 9.0,
+        "9:16" => 9.0 / 16.0,
+        "custom" => {
+            let raw = custom_ratio.ok_or("Enter a custom aspect ratio such as 4:5.")?;
+            let parts: Vec<f64> = raw.split(':').map(|v| v.trim().parse::<f64>()).collect::<Result<Vec<_>,_>>().map_err(|_| "Custom ratio must use width:height numbers.")?;
+            if parts.len() != 2 || parts[0] <= 0.0 || parts[1] <= 0.0 || parts[0] > 10000.0 || parts[1] > 10000.0 {
+                return Err("Custom ratio values must be between 0 and 10000.".into());
+            }
+            parts[0] / parts[1]
+        }
+        _ => return Err("Unsupported aspect ratio.".into()),
+    };
+    if !aspect.is_finite() || aspect <= 0.0 { return Err("Invalid aspect ratio.".into()); }
+    if !["cover","contain"].contains(&fit.as_str()) { return Err("Crop behaviour must be Fill frame or Fit entire image.".into()); }
+    let out_width = width.clamp(64, 10_000);
+    let out_height = ((out_width as f64 / aspect).round() as u32).clamp(1, 10_000);
+    if (out_width as u64) * (out_height as u64) > 40_000_000 {
+        return Err("The requested export exceeds the 40 megapixel output safety limit. Reduce the output width.".into());
+    }
+    if !["image/jpeg","image/png","image/webp"].contains(&output_format.as_str()) {
+        return Err("Export format must be JPEG, PNG or WebP.".into());
+    }
+    let resized = if fit == "cover" {
+        image.resize_to_fill(out_width, out_height, imageops::FilterType::Lanczos3)
+    } else {
+        let inner = image.resize(out_width, out_height, imageops::FilterType::Lanczos3);
+        let (inner_width, inner_height) = inner.dimensions();
+        let mut canvas = if output_format == "image/jpeg" {
+            DynamicImage::ImageRgb8(image::RgbImage::from_pixel(out_width, out_height, image::Rgb([255,255,255])))
+        } else {
+            DynamicImage::new_rgba8(out_width, out_height)
+        };
+        imageops::overlay(&mut canvas, &inner, ((out_width - inner_width) / 2) as i64, ((out_height - inner_height) / 2) as i64);
+        canvas
+    };
+    let (final_width, final_height) = resized.dimensions();
+    let output_extension = match output_format.as_str() { "image/png" => "png", "image/webp" => "webp", _ => "jpg" };
+    let folder = output_directory(&state.data_dir, auto_save, export_directory)?;
+    let stem = source.file_stem().and_then(|s| s.to_str()).unwrap_or("image");
+    let ratio_label = ratio.replace(':', "x");
+    let output = unique_named_output(&folder, &format!("{stem}_{ratio_label}"), output_extension)?;
+    match output_format.as_str() {
+        "image/jpeg" => {
+            let rgb = resized.to_rgb8();
+            let file = File::create(&output).map_err(|e| format!("Could not create image export: {e}"))?;
+            image::codecs::jpeg::JpegEncoder::new_with_quality(file, quality.clamp(40, 100))
+                .write_image(rgb.as_raw(), final_width, final_height, ExtendedColorType::Rgb8)
+                .map_err(|e| format!("JPEG export failed: {e}"))?;
+        }
+        "image/png" | "image/webp" => {
+            let format = if output_format == "image/png" { ImageFormat::Png } else { ImageFormat::WebP };
+            resized.save_with_format(&output, format).map_err(|e| format!("Image export failed: {e}"))?;
+        }
+        _ => unreachable!(),
+    }
+    let size = fs::metadata(&output).map(|m| m.len()).unwrap_or(0);
+    register_export(&state, &source.to_string_lossy(), &output, "resize", auto_save)?;
+    Ok(ExportResult {
+        source_path: source.to_string_lossy().to_string(),
+        output_path: output.to_string_lossy().to_string(),
+        auto_saved: auto_save,
+        size,
+        operation: format!("resize {}x{}", final_width, final_height),
+    })
+}
+
+fn unique_named_output(directory: &Path, stem: &str, extension: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(directory).map_err(|e| format!("Could not create export directory: {e}"))?;
+    for index in 0..10_000u32 {
+        let suffix = if index == 0 { String::new() } else { format!("_{index}") };
+        let path = directory.join(format!("{stem}{suffix}.{extension}"));
+        if !path.exists() { return Ok(path); }
+    }
+    Err("Could not choose a unique image export filename.".into())
+}
+
+#[tauri::command]
 fn remove_library_file(path: String, state: State<'_, AppState>) -> Result<(), String> {
     let conn = state.db.lock().map_err(|_| "Local database lock failed")?;
     conn.execute("DELETE FROM files WHERE path=?1", params![path]).map_err(|e| e.to_string())?;
@@ -809,6 +937,7 @@ fn main() {
             inspect_file,
             clean_file,
             write_metadata,
+            resize_image,
             save_pending_exports,
             audit_website,
             get_tool_status
