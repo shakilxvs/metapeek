@@ -1,0 +1,37 @@
+[package]
+name = "xvsmdr"
+version = "0.1.0"
+description = "Local-first metadata and provenance workspace"
+authors = ["Shakil Ahmed"]
+edition = "2021"
+rust-version = "1.96"
+
+[build-dependencies]
+tauri-build = { version = "2.5", features = [] }
+
+[dependencies]
+tauri = { version = "2.11", features = [] }
+tauri-plugin-dialog = "2.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+mime_guess = "2"
+infer = "0.19"
+rusqlite = { version = "0.38", features = ["bundled"] }
+c2pa = { version = "0.92.3", default-features = false, features = ["file_io", "rust_native_crypto", "pdf"] }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "charset"] }
+futures-util = "0.3"
+url = "2"
+tokio = { version = "1", features = ["net"] }
+scraper = "0.24"
+walkdir = "2"
+zip = { version = "6", default-features = false, features = ["deflate"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+panic = "abort"
