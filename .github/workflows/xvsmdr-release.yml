@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$(find release-assets/macos -maxdepth 1 -type f -name '*.dmg' -print -quit)"
-          files="$(find release-assets -maxdepth 3 -type f \\( -name '*.dmg' -o -name '*.exe' \\) -print | sort)"
+          files="$(find release-assets/macos -maxdepth 1 -type f -name "*.dmg" -print; find release-assets/windows -maxdepth 1 -type f -name "*.exe" -print)"
           printf '%s\n' "$files"
           if [ -z "$files" ]; then
             echo "No desktop installers were produced." >&2
