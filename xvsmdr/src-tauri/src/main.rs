@@ -2,12 +2,11 @@
 
 use c2pa::Reader;
 use futures_util::StreamExt;
-use infer::Infer;
-use image::{imageops, DynamicImage, ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, Limits};
+use image::{imageops, DynamicImage, ExtendedColorType, GenericImageView, ImageEncoder, ImageFormat, ImageReader, Limits};
 use mime_guess::MimeGuess;
 use regex::Regex;
 use reqwest::{header, redirect::Policy, Client, StatusCode};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,10 +14,10 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{Read, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    io::Read,
+    net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::Mutex,
     time::Duration,
 };
@@ -965,6 +964,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[test]
     fn infer_common_document_types() {
