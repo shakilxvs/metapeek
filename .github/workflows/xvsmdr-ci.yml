@@ -77,9 +77,24 @@ jobs:
           $toolDir = Join-Path (Get-Location) "src-tauri/tools"
           New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
           $archive = Join-Path $env:RUNNER_TEMP "exiftool-13.64_64.zip"
-          Invoke-WebRequest -Uri "https://sourceforge.net/projects/exiftool/files/exiftool-13.64_64.zip/download" -OutFile $archive
-          $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()
-          if ($hash -ne "72c29c44d1e860eebcaefa71692d979af9858fe9a6d7d791a5e7f1dac77804af") { throw "ExifTool Windows archive checksum mismatch." }
+          $expected = "72c29c44d1e860eebcaefa71692d979af9858fe9a6d7d791a5e7f1dac77804af"
+          $mirrors = @(
+            "https://sourceforge.net/projects/exiftool/files/exiftool-13.64_64.zip/download",
+            "https://fossies.org/windows/misc/exiftool-13.64_64.zip"
+          )
+          $verified = $false
+          foreach ($url in $mirrors) {
+            try {
+              Remove-Item $archive -ErrorAction SilentlyContinue
+              Invoke-WebRequest -Uri $url -OutFile $archive -MaximumRedirection 15
+              $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()
+              Write-Host "ExifTool archive mirror: $url"
+              Write-Host "Downloaded bytes: $((Get-Item $archive).Length); SHA-256: $hash"
+              if ($hash -eq $expected) { $verified = $true; break }
+              Write-Warning "Mirror returned a file that did not match the official checksum."
+            } catch { Write-Warning "ExifTool mirror failed: $url ($($_.Exception.Message))" }
+          }
+          if (-not $verified) { throw "No ExifTool Windows mirror produced the official SHA-256. Refusing to bundle an unverified binary." }
           $extract = Join-Path $env:RUNNER_TEMP "xvsmdr-exiftool"
           Expand-Archive -Path $archive -DestinationPath $extract -Force
           $exe = Get-ChildItem -Path $extract -Recurse -Filter "exiftool(-k).exe" | Select-Object -First 1
@@ -95,8 +110,22 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p src-tauri/tools
-          curl --fail --location --retry 3 "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download" -o "$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz"
-          echo "dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc  $RUNNER_TEMP/Image-ExifTool-13.64.tar.gz" | shasum -a 256 -c -
+          ARCHIVE="$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz"
+          EXPECTED="dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc"
+          VERIFIED=0
+          for URL in \
+            "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download" \
+            "https://fossies.org/linux/misc/Image-ExifTool-13.64.tar.gz"; do
+            rm -f "$ARCHIVE"
+            if curl --fail --location --retry 2 "$URL" -o "$ARCHIVE"; then
+              ACTUAL="$(shasum -a 256 "$ARCHIVE" | awk '{print $1}')"
+              echo "ExifTool archive mirror: $URL"
+              echo "Downloaded bytes: $(wc -c < "$ARCHIVE"); SHA-256: $ACTUAL"
+              if [ "$ACTUAL" = "$EXPECTED" ]; then VERIFIED=1; break; fi
+              echo "Mirror returned a file that did not match the official checksum." >&2
+            fi
+          done
+          if [ "$VERIFIED" -ne 1 ]; then echo "No ExifTool macOS mirror passed the official SHA-256." >&2; exit 1; fi
           tar -xzf "$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz" -C "$RUNNER_TEMP"
           cp "$RUNNER_TEMP/Image-ExifTool-13.64/exiftool" src-tauri/tools/exiftool
           cp -R "$RUNNER_TEMP/Image-ExifTool-13.64/lib" src-tauri/tools/lib
