@@ -21,7 +21,7 @@ A missing manifest or a clean metadata report does **not** prove human authorshi
 
 ## Desktop tools
 
-The native application uses ExifTool for broad-format metadata inspection and export-copy cleaning. ExifTool must be available in the app's bundled tools directory or on the system PATH. The app reports a clear dependency error instead of pretending the operation succeeded.
+The native installers bundle checksum-verified ExifTool 13.64 runtimes for Windows and macOS. ExifTool is used for broad-format metadata inspection, editing and export-copy cleaning. See THIRD_PARTY_NOTICES.md for its license and attribution.
 
 FFmpeg integration is planned as an optional separate tool for stream-copy media operations. It is not loaded by the UI and is not required to launch the app.
 
