@@ -2,7 +2,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 
 const base = (process.env.XVSMDR_WEB_URL || "https://xvsmdr.shakilxvs.workers.dev").replace(/\/$/, "");
-const expectedBuild = "xvsmdr-web-20261203-01";
+const expectedBuild = "xvsmdr-web-20261203-02";
 const errors = [];
 
 const diagResponse = await fetch(base + "/_diag", { cache: "no-store" });
