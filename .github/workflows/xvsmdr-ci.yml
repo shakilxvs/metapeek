@@ -12,6 +12,10 @@ on:
       - "xvsmdr/**"
       - ".github/workflows/xvsmdr-ci.yml"
 
+concurrency:
+  group: xvsmdr-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
