@@ -18,3 +18,22 @@
 @media(max-width:1200px){.workspace{grid-template-columns:62px minmax(0,1fr) 290px}.workspace.inspector-closed{grid-template-columns:62px minmax(0,1fr)}.stage{padding-left:18px;padding-right:18px}.masonry{columns:3 155px}}
 @media(max-width:930px){.workspace,.workspace.inspector-closed{grid-template-columns:58px minmax(0,1fr)}.inspector{display:none;position:absolute;right:0;top:0;bottom:0;width:min(360px,94vw);z-index:18;box-shadow:-8px 0 28px #0001}.inspector:not(.closed){display:block}.workspace.inspector-closed .inspector{display:none}.reopen-inspector{display:none}.workspace.inspector-closed .reopen-inspector{display:block}}
 @media(max-width:630px){body{overflow:auto}.topbar{height:58px;padding:0 10px;gap:8px}.brand{min-width:0;font-size:15px}.brand-mark{height:29px;width:29px}.global-search{height:36px;padding:0 9px}.global-search kbd{display:none}.top-actions{gap:5px}.top-actions .button{padding:8px 9px}.workspace,.workspace.inspector-closed{height:calc(100% - 58px);grid-template-columns:49px minmax(0,1fr)}.sidebar{padding:12px 3px}.nav-item{font-size:8px;padding:8px 1px}.nav-icon svg{width:17px;height:17px}.stage{padding:19px 11px}.page-heading{align-items:flex-start;flex-direction:column}.heading-actions{width:100%}.stats-row{grid-template-columns:repeat(2,1fr);gap:6px}.dropzone{align-items:flex-start;flex-direction:column;padding:13px}.dropzone-actions{width:100%}.library-toolbar{align-items:flex-start;flex-direction:column}.toolbar-actions{margin-left:auto}.masonry{columns:2 125px;column-gap:8px}.media-card{margin-bottom:9px}.media-card-info{padding:8px}.tool-columns{grid-template-columns:1fr}.website-input{flex-direction:column}.selection-bar{gap:5px;flex-wrap:wrap}.selection-bar .grow{display:none}.selection-bar .button{padding:7px 8px}.status-footer{flex-direction:column}}
+
+.xvsmdr-modal-backdrop{position:fixed;inset:0;background:#18181872;backdrop-filter:blur(3px);z-index:1000;display:grid;place-items:center;padding:22px}
+.xvsmdr-modal{width:min(760px,100%);max-height:min(88vh,900px);overflow:auto;background:#fff;border-radius:17px;box-shadow:0 24px 80px #0003;padding:22px}
+.xvsmdr-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:17px}
+.xvsmdr-modal-head h2{font:500 26px/1.15 var(--serif);letter-spacing:-.04em;margin:7px 0 5px}
+.xvsmdr-modal-head p{font-size:10px;color:#888;line-height:1.5;margin:0}
+.modal-x{height:30px;width:30px;border:0;border-radius:50%;background:#f4f4f4;color:#555;font-size:18px;display:grid;place-items:center;flex:none}
+.modal-x:hover{background:#ffecef;color:var(--red)}
+.metadata-editor-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.metadata-edit-field{display:block;min-width:0}
+.metadata-edit-field.wide{grid-column:1/-1}
+.metadata-edit-field span{display:block;font-size:9px;font-weight:750;color:#555;margin-bottom:5px}
+.metadata-edit-field input,.metadata-edit-field textarea{display:block;width:100%;border:1px solid #e4e4e4;border-radius:8px;padding:9px 10px;font-size:10px;color:#242424;background:#fff;outline:0;resize:vertical}
+.metadata-edit-field input:focus,.metadata-edit-field textarea:focus{border-color:#999;box-shadow:0 0 0 2px #e6002310}
+.readonly-camera{margin-top:14px;background:#f5f5f5;border-radius:9px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.readonly-camera b{display:block;font-size:9px}.readonly-camera small{display:block;color:#888;font-size:8px;line-height:1.5;margin-top:3px;max-width:430px}.readonly-camera strong{font-size:10px;text-align:right;flex:none}
+.metadata-editor-note{font-size:8px;color:#888;line-height:1.55;margin:11px 0}
+.xvsmdr-modal-actions{display:flex;justify-content:flex-end;gap:8px;padding-top:12px;border-top:1px solid #eee;margin-top:14px}
+@media(max-width:600px){.xvsmdr-modal-backdrop{padding:10px}.xvsmdr-modal{padding:16px;max-height:94vh}.metadata-editor-grid{grid-template-columns:1fr}.metadata-edit-field.wide{grid-column:auto}.xvsmdr-modal-actions{flex-wrap:wrap}.xvsmdr-modal-actions .button{flex:1}}
