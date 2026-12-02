@@ -125,7 +125,7 @@ function visibleFiles() {
   const query = state.search.trim().toLowerCase();
   return state.files.filter(item => {
     const type = item.kind || classifyFile(item.name, item.mime);
-    return (state.filter === "all" || type === state.filter) && (!query || item.name.toLowerCase().includes(query));
+    return (state.filter === "all" || (state.filter === "document" ? ["pdf","document","presentation","spreadsheet"].includes(type) : type === state.filter)) && (!query || item.name.toLowerCase().includes(query));
   });
 }
 function thumb(item) {
