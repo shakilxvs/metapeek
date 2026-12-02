@@ -87,6 +87,7 @@ jobs:
           Copy-Item $exe.FullName (Join-Path $toolDir "exiftool.exe")
           $support = Join-Path $exe.DirectoryName "exiftool_files"
           if (Test-Path $support) { Copy-Item $support (Join-Path $toolDir "exiftool_files") -Recurse -Force }
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/exiftool/exiftool/master/LICENSE" -OutFile (Join-Path $toolDir "ExifTool-GPL-3.0.txt")
           & (Join-Path $toolDir "exiftool.exe") -ver
       - name: Bundle verified ExifTool runtime (macOS)
         if: runner.os == 'macOS'
@@ -99,8 +100,8 @@ jobs:
           tar -xzf "$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz" -C "$RUNNER_TEMP"
           cp "$RUNNER_TEMP/Image-ExifTool-13.64/exiftool" src-tauri/tools/exiftool
           cp -R "$RUNNER_TEMP/Image-ExifTool-13.64/lib" src-tauri/tools/lib
-          cp "$RUNNER_TEMP/Image-ExifTool-13.64/ Changes" /dev/null 2>/dev/null || true
           chmod 755 src-tauri/tools/exiftool
+          curl --fail --location --retry 3 "https://raw.githubusercontent.com/exiftool/exiftool/master/LICENSE" -o src-tauri/tools/ExifTool-GPL-3.0.txt
           src-tauri/tools/exiftool -ver
       - name: Generate XVSMDR desktop icons
         run: npm run tauri -- icon ./public/xvsmdr.svg
