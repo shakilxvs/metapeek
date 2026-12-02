@@ -20,7 +20,7 @@ mime_guess = "2"
 infer = "0.19"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "tiff", "gif", "bmp", "ico"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
-c2pa = { version = "0.92.3", default-features = false, features = ["file_io", "rust_native_crypto", "pdf"] }
+c2pa = { version = "0.92.2", default-features = false, features = ["file_io", "rust_native_crypto", "pdf"] }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "charset"] }
 futures-util = "0.3"
