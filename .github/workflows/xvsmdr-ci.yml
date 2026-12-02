@@ -78,8 +78,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $toolDir = Join-Path (Get-Location) "src-tauri/tools"
-          New-Item -ItemType Directory -Force -Path $toolDir | Out-Null
+          $toolDir = Join-Path (Get-Location) "tools"
+          $tauriToolDir = Join-Path (Get-Location) "src-tauri/tools"
+          New-Item -ItemType Directory -Force -Path $toolDir,$tauriToolDir | Out-Null
           $installer = Join-Path $env:RUNNER_TEMP "ExifTool_install_13.64_64.exe"
           $expected = "7c5a343f221221c049c7a628a06bebdd6d2ced5b1e36f0af50f0e499b2405f48"
           $url = "https://oliverbetz.de/cms/files/Artikel/ExifTool-for-Windows/ExifTool_install_13.64_64.exe"
@@ -95,17 +96,21 @@ jobs:
           $exe = Get-ChildItem -Path $extract -Recurse -Filter "exiftool.exe" | Select-Object -First 1
           if (-not $exe) { throw "Verified ExifTool package did not contain exiftool.exe." }
           Copy-Item $exe.FullName (Join-Path $toolDir "exiftool.exe")
+          Copy-Item $exe.FullName (Join-Path $tauriToolDir "exiftool.exe")
           $support = Join-Path $exe.DirectoryName "exiftool_files"
           if (-not (Test-Path $support)) { throw "ExifTool support folder missing from publisher package." }
           Copy-Item $support (Join-Path $toolDir "exiftool_files") -Recurse -Force
+          Copy-Item $support (Join-Path $tauriToolDir "exiftool_files") -Recurse -Force
           Invoke-WebRequest -Uri "https://raw.githubusercontent.com/exiftool/exiftool/master/LICENSE" -OutFile (Join-Path $toolDir "ExifTool-GPL-3.0.txt")
+          Copy-Item (Join-Path $toolDir "ExifTool-GPL-3.0.txt") (Join-Path $tauriToolDir "ExifTool-GPL-3.0.txt")
+          if (-not (Test-Path (Join-Path $toolDir "exiftool.exe")) -or -not (Test-Path (Join-Path $tauriToolDir "exiftool.exe"))) { throw "ExifTool files are missing from a configured resource directory." }
           & (Join-Path $toolDir "exiftool.exe") -ver
       - name: Bundle verified ExifTool runtime (macOS)
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p src-tauri/tools
+          mkdir -p tools src-tauri/tools
           ARCHIVE="$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz"
           EXPECTED="dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc"
           VERIFIED=0
@@ -124,11 +129,24 @@ jobs:
           done
           if [ "$VERIFIED" -ne 1 ]; then echo "No ExifTool macOS mirror passed the official SHA-256." >&2; exit 1; fi
           tar -xzf "$RUNNER_TEMP/Image-ExifTool-13.64.tar.gz" -C "$RUNNER_TEMP"
+          cp "$RUNNER_TEMP/Image-ExifTool-13.64/exiftool" tools/exiftool
+          cp -R "$RUNNER_TEMP/Image-ExifTool-13.64/lib" tools/lib
           cp "$RUNNER_TEMP/Image-ExifTool-13.64/exiftool" src-tauri/tools/exiftool
           cp -R "$RUNNER_TEMP/Image-ExifTool-13.64/lib" src-tauri/tools/lib
-          chmod 755 src-tauri/tools/exiftool
-          curl --fail --location --retry 3 "https://raw.githubusercontent.com/exiftool/exiftool/master/LICENSE" -o src-tauri/tools/ExifTool-GPL-3.0.txt
-          src-tauri/tools/exiftool -ver
+          chmod 755 tools/exiftool src-tauri/tools/exiftool
+          curl --fail --location --retry 3 "https://raw.githubusercontent.com/exiftool/exiftool/master/LICENSE" -o tools/ExifTool-GPL-3.0.txt
+          cp tools/ExifTool-GPL-3.0.txt src-tauri/tools/ExifTool-GPL-3.0.txt
+          test -f tools/exiftool && test -f src-tauri/tools/exiftool
+          tools/exiftool -ver
+      - name: Verify bundled ExifTool resource paths
+        shell: bash
+        run: |
+          test -f tools/exiftool.exe -o -f tools/exiftool
+          test -f src-tauri/tools/exiftool.exe -o -f src-tauri/tools/exiftool
+          echo "Root tools directory:"
+          ls -la tools
+          echo "Tauri tools directory:"
+          ls -la src-tauri/tools
       - name: Generate XVSMDR desktop icons
         run: npm run tauri -- icon ./public/xvsmdr.svg
       - name: Build native installer
