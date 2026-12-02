@@ -110,6 +110,7 @@ jobs:
           EXPECTED="dcb9f6be1f6705ee826a92d1522e3fec1d0b3749cdc061b03c46873d5fe204fc"
           VERIFIED=0
           for URL in \
+            "https://exiftool.org/Image-ExifTool-13.64.tar.gz" \
             "https://sourceforge.net/projects/exiftool/files/Image-ExifTool-13.64.tar.gz/download" \
             "https://fossies.org/linux/misc/Image-ExifTool-13.64.tar.gz"; do
             rm -f "$ARCHIVE"
