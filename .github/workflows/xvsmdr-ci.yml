@@ -224,6 +224,30 @@ jobs:
       - name: Build native installer
         shell: bash
         run: npm run tauri -- build --bundles ${{ matrix.bundle }}
+      - name: Verify macOS app signature inside DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          DMG="$(find src-tauri/target/release/bundle/dmg -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          test -n "$DMG"
+          MOUNT="$(mktemp -d)"
+          cleanup() {
+            hdiutil detach "$MOUNT" -quiet >/dev/null 2>&1 || true
+            rm -rf "$MOUNT"
+          }
+          trap cleanup EXIT
+          hdiutil attach "$DMG" -readonly -nobrowse -quiet -mountpoint "$MOUNT"
+          APP="$(find "$MOUNT" -maxdepth 2 -type d -name '*.app' -print -quit)"
+          test -n "$APP"
+          echo "Verifying: $APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          DETAILS="$(codesign -dv --verbose=4 "$APP" 2>&1)"
+          printf '%s\n' "$DETAILS"
+          printf '%s\n' "$DETAILS" | grep -q 'Signature=adhoc'
+          EXECUTABLE="$(find "$APP/Contents/MacOS" -maxdepth 1 -type f -print -quit)"
+          test -n "$EXECUTABLE"
+          file "$EXECUTABLE" | grep -q 'arm64'
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
         with:
