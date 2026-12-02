@@ -4,10 +4,6 @@ on:
   workflow_run:
     workflows: ["XVSMDR Build & Test"]
     types: [completed]
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/xvsmdr-release.yml"
 
 permissions:
   actions: read
@@ -16,33 +12,13 @@ permissions:
 jobs:
   publish:
     if: >-
-      github.event_name == 'push' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'xvsmdr-rebuild')
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'xvsmdr-rebuild'
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: write
     steps:
-      - name: Resolve successful XVSMDR build
-        id: source
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_run" ]; then
-            echo "run_id=${{ github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
-            echo "head_sha=${{ github.event.workflow_run.head_sha }}" >> "$GITHUB_OUTPUT"
-          else
-            run_json="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/xvsmdr-ci.yml/runs?branch=xvsmdr-rebuild&status=completed&per_page=20")"
-            run_id="$(jq -r '[.workflow_runs[] | select(.conclusion == "success")][0].id // empty' <<< "$run_json")"
-            head_sha="$(jq -r '[.workflow_runs[] | select(.conclusion == "success")][0].head_sha // empty' <<< "$run_json")"
-            test -n "$run_id"
-            test -n "$head_sha"
-            echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-            echo "head_sha=$head_sha" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Download macOS DMG
         uses: actions/download-artifact@v4
         with:
@@ -50,37 +26,27 @@ jobs:
           path: release-assets/macos
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: ${{ steps.source.outputs.run_id }}
+          run-id: ${{ github.event.workflow_run.id }}
 
-      - name: Create optional Windows asset folder
-        run: mkdir -p release-assets/windows
-
-      - name: Download Windows installer when available
-        id: windows-download
-        continue-on-error: true
+      - name: Download Windows installer
         uses: actions/download-artifact@v4
         with:
           name: xvsmdr-windows-installer
           path: release-assets/windows
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: ${{ steps.source.outputs.run_id }}
+          run-id: ${{ github.event.workflow_run.id }}
 
-      - name: Verify and collect available installers
+      - name: Verify installer assets
         id: assets
         shell: bash
         run: |
           set -euo pipefail
           mac_dmg="$(find release-assets/macos -maxdepth 1 -type f -name '*.dmg' -print -quit)"
-          windows_exe="$(find release-assets/windows -maxdepth 1 -type f -name '*.exe' -print -quit || true)"
+          windows_exe="$(find release-assets/windows -maxdepth 1 -type f -name '*.exe' -print -quit)"
           test -n "$mac_dmg"
-          files="$mac_dmg"
-          if [ -n "$windows_exe" ]; then
-            files="$files"$'\n'"$windows_exe"
-            echo "windows=available" >> "$GITHUB_OUTPUT"
-          else
-            echo "windows=pending" >> "$GITHUB_OUTPUT"
-          fi
+          test -n "$windows_exe"
+          files="$mac_dmg"$'\n'"$windows_exe"
           printf '%s\n' "$files"
           {
             echo "files<<EOF"
@@ -88,20 +54,19 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Publish or update public prerelease
+      - name: Publish XVSMDR v0.1.1
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.1.0
-          target_commitish: ${{ steps.source.outputs.head_sha }}
-          name: XVSMDR v0.1.0
+          tag_name: v0.1.1
+          target_commitish: ${{ github.event.workflow_run.head_sha }}
+          name: XVSMDR v0.1.1
           prerelease: true
           draft: false
           generate_release_notes: true
           overwrite_files: true
           body: |
-            XVSMDR v0.1.0 desktop installers.
+            XVSMDR v0.1.1.
 
-            macOS: DMG installer included.
-            Windows: ${{ steps.assets.outputs.windows }}.
-            This release is updated automatically when a later successful build provides the Windows installer.
+            macOS Apple Silicon: ad-hoc signed application bundle. First launch may require approval in System Settings → Privacy & Security because this build is not Developer ID notarized.
+            Windows x64: NSIS installer.
           files: ${{ steps.assets.outputs.files }}
