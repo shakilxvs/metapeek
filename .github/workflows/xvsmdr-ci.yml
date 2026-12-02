@@ -1,6 +1,7 @@
 name: XVSMDR Build & Test
 
 on:
+  workflow_dispatch:
   push:
     branches: [xvsmdr-rebuild]
     paths:
