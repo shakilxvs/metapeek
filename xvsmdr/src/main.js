@@ -191,6 +191,61 @@ function settingsView() {
   return '<div class="settings-block"><div class="section-title">Export behaviour</div><label class="setting-row"><span><b>Auto-save exports</b><small>When enabled, successful operations copy files directly into your export folder.</small></span><input id="auto-save" type="checkbox" ' + (state.settings.autoSave ? "checked" : "") + '></label><div class="field-label">Export folder</div><div class="path-box">' + escapeHtml(state.settings.exportDirectory || "Not selected") + '</div><button class="button subtle full" data-action="choose-export-folder">' + icon("folder", 14) + ' Choose export folder</button><div class="section-title">Processing</div><label class="setting-row"><span><b>Preserve image orientation & color profile</b><small>Keep these where the format and processor support preservation.</small></span><input id="preserve-orientation" type="checkbox" ' + (state.settings.preserveOrientation ? "checked" : "") + '></label><label class="setting-row"><span><b>Remember local library</b><small>Keep file paths and reports in the private local app database.</small></span><input id="remember-library" type="checkbox" ' + (state.settings.rememberLibrary ? "checked" : "") + '></label><div class="caveat">XVSMDR does not upload local files. Website audits contact the public URL you enter. AI signals are not proof of authorship.</div></div>';
 }
 
+
+let browserExifPromise = null;
+let browserDatabasePromise = null;
+function openBrowserDatabase() {
+  if (browserDatabasePromise) return browserDatabasePromise;
+  browserDatabasePromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open("xvsmdr-local-library", 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains("files")) db.createObjectStore("files", { keyPath: "id" });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => { browserDatabasePromise = null; reject(request.error || new Error("Local browser storage could not be opened.")); };
+  });
+  return browserDatabasePromise;
+}
+async function storeBrowserFile(id, file) {
+  const db = await openBrowserDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("files", "readwrite");
+    tx.objectStore("files").put({ id, name:file.name, type:file.type, lastModified:file.lastModified, blob:file });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error("Browser storage quota may be full."));
+    tx.onabort = () => reject(tx.error || new Error("Browser storage write was cancelled."));
+  });
+}
+async function restoreBrowserFile(id) {
+  const db = await openBrowserDatabase();
+  const record = await new Promise((resolve, reject) => {
+    const tx = db.transaction("files", "readonly");
+    const request = tx.objectStore("files").get(id);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error("Could not restore local file."));
+  });
+  if (!record || !record.blob) return null;
+  return new File([record.blob], record.name, { type: record.type || "", lastModified: record.lastModified || Date.now() });
+}
+async function getBrowserFile(item) {
+  const id = item.path || item.id;
+  if (state.browserFiles.has(id)) return state.browserFiles.get(id);
+  const file = await restoreBrowserFile(id);
+  if (file) state.browserFiles.set(id, file);
+  return file;
+}
+async function getBrowserExifTool() {
+  if (!browserExifPromise) {
+    browserExifPromise = import("https://esm.sh/@colorhythm/exiftool-wasm@1.0.9").catch(error => {
+      browserExifPromise = null;
+      throw new Error("The browser metadata engine could not load. Check your connection and retry. " + error.message);
+    });
+  }
+  return browserExifPromise;
+}
+const BROWSER_METADATA_MAX = 75 * 1024 * 1024;
+
 async function loadLibrary() {
   if (native) {
     try { state.files = await invoke("list_library"); }
@@ -198,8 +253,20 @@ async function loadLibrary() {
   } else {
     try {
       const raw = localStorage.getItem("xvsmdr-browser-index");
-      if (raw) state.files = JSON.parse(raw).map(item => ({ ...item, browserOnly: true, status: "Re-select file to inspect" }));
-    } catch {}
+      if (raw) {
+        state.files = JSON.parse(raw).map(item => ({ ...item, browserOnly: true, status: "Restoring local file…" }));
+        for (const item of state.files) {
+          try {
+            const file = await restoreBrowserFile(item.id);
+            if (file) {
+              state.browserFiles.set(item.id, file);
+              item.status = "Ready (stored on this browser)";
+              if (file.type.startsWith("image/")) item.preview = URL.createObjectURL(file);
+            } else item.status = "Re-select file to inspect";
+          } catch { item.status = "Re-select file to inspect"; }
+        }
+      }
+    } catch (error) { toast("Browser local storage could not be restored: " + error.message); }
   }
   render();
 }
@@ -229,18 +296,18 @@ function mergeByPath(existing, incoming) {
   incoming.forEach(item => map.set(item.path || item.id, item));
   return Array.from(map.values());
 }
-function addBrowserFiles(fileList) {
+async function addBrowserFiles(fileList) {
   const files = Array.from(fileList || []);
+  let stored = 0, sessionOnly = 0;
   for (const file of files) {
     const id = "browser-" + crypto.randomUUID();
     const item = { id, path: id, name: file.name, size: file.size, mime: file.type, kind: classifyFile(file.name, file.type), status: "Ready (browser mode)", browserOnly: true, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null };
-    state.files.push(item);
-    state.browserFiles.set(id, file);
-    state.selected.add(id);
+    state.files.push(item); state.browserFiles.set(id, file); state.selected.add(id);
+    try { await storeBrowserFile(id, file); stored++; }
+    catch { item.status = "Session only (browser quota)"; sessionOnly++; }
   }
-  persistBrowserIndex();
-  render();
-  toast("Added " + files.length + " file(s) to this browser session.");
+  persistBrowserIndex(); render();
+  toast("Added " + files.length + " file(s). " + stored + " stored locally; " + sessionOnly + " are session-only due to browser storage limits.");
 }
 async function inspectSelected() {
   const targets = selectedFiles();
